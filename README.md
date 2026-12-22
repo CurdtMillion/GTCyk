@@ -1,4 +1,4 @@
-# Grand Theft Catnip: Yellow Kitty
+# Grand Theft Catnip: Yellow Kitty (made with GPT Astra 6.3 Light)
 
 An open-world, third-person exploration game developed
 in Python using Panda3D.

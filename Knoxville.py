@@ -45,6 +45,11 @@ def land(x,y):
     return (dem[i]*(1-a)+dem[i+1]*a)*(1-b)+(dem[i+500]*(1-a)+dem[i+501]*a)*b
 scene_root: NodePath
 lighting=0
+from functools import lru_cache
+@lru_cache(maxsize=4096)
+def shade_rgb(c,l):
+    return tuple(min(1,int(c[j:j+2],16)*l/255) for j in (0,2,4))
+
 class Mesh:
     def __init__(self):
         self.signs=[];self.glow=[]
@@ -55,7 +60,7 @@ class Mesh:
         self.tri.setIndexType(Geom.NTUint32)
         self.n=0
     def face(self,c,*points,l=1):
-        rgb=[min(1,int(c[j:j+2],16)*l/255) for j in (0,2,4)]
+        rgb=shade_rgb(c,l)
         lit=lighting and c in ('456478','355467','394f5e','344650','3a5264','fff4ad','fff4d6')
         if lit and (c in ('fff4ad','fff4d6') or int(sum(points[0][:2]))%3):
             rgb=[1,.88,.59]
@@ -115,7 +120,46 @@ def cells(x,y,r):
         for j in range(b,d+1):yield i,j
 roads_by=defaultdict(list);houses_by=defaultdict(list);trees_by=defaultdict(list)
 nearby=defaultdict(list);obstacles=defaultdict(list);areas_by=defaultdict(list)
-def blocked(x,y,m=.36):
+# Small street objects stop paws without snapping an orbiting camera inward.
+props=defaultdict(list)
+decks=defaultdict(list)
+def prop_key(x,y):return int(x//16),int(y//16)
+def prop_cells(x,y,r):
+    a,b=prop_key(x-r,y-r);c,d=prop_key(x+r,y+r)
+    for i in range(a,c+1):
+        for j in range(b,d+1):yield i,j
+def floor_height(x,y):
+    for a,b,u,v,z in decks.get(prop_key(x,y),()):
+        out=(x-a)*u+(y-b)*v
+        side=abs((y-b)*u-(x-a)*v)
+        if 0<=out<=1.92 and side<1.88:return z+.30
+        if 1.92<out<=2.34 and side<.97:return z+.12
+    return land(x,y)
+def solid(x,y,w,d,t=0):
+    for key in prop_cells(x,y,(w+d)/2+3):
+        props[key].append((x,y,w/2,d/2,cos(t),sin(t)))
+def hits_prop(x,y,m=.36):
+    return any(abs((x-a)*u+(y-b)*v)<w+m and abs((y-b)*u-(x-a)*v)<d+m
+               for a,b,w,d,u,v in props.get(prop_key(x,y),()))
+perches=defaultdict(list)
+def perch(x,y,w,d,t,kind):
+    for key in prop_cells(x,y,(w+d)/2+3):
+        perches[key].append((x,y,w/2,d/2,cos(t),sin(t),kind))
+
+roofs=defaultdict(list)
+def roof_at(x,y,margin=0):
+    top=-float('inf')
+    for a,b,w,d,u,v,z,rise in roofs.get(prop_key(x,y),()):
+        across=abs((y-b)*u-(x-a)*v)
+        if across<=d+margin and abs((x-a)*u+(y-b)*v)<=w+margin:
+            top=max(top,z+rise*max(0,1-across/d))
+    return top
+
+def blocked(x,y,m=.36,*,skip_perches=False,above=False):
+    if not skip_perches and any(abs((x-a)*u+(y-b)*v)<w+m and abs((y-b)*u-(x-a)*v)<d+m
+        for a,b,w,d,u,v,_ in perches.get(prop_key(x,y),())):return True
+    if above:return False
+    if m>=.3 and hits_prop(x,y,m):return True
     return any(abs((x-a)*u+(y-b)*v)<w+m and abs((y-b)*u-(x-a)*v)<d+m for a,b,w,d,u,v in obstacles.get(cell(x,y),()))
 def block(a,b,w,d,t=0):
     for key in cells(a,b,(w+d)/2+4):obstacles[key].append((a,b,w/2,d/2,cos(t),sin(t)))
@@ -508,7 +552,7 @@ def park(x,y,angle,paint):
             angle=math.atan2(v,u)+(pi if offset<0 else 0)
     if blocked(x,y,1.05):return
     details[cell(x,y)].append(('car',x,y,angle,paint))
-    block(x,y,4.28,1.8,angle)
+    perch(x,y,4.32,1.9,angle,'car')
 for row in [(3.58,45,1.56,'bf4a38'),(-2.4,71,-1.58,'446981'),(4,155,1.56,'dfddd1'),
             (4.3,263,1.56,'277568'),(5.6,374,-1.58,'425884'),(4.3,485,1.57,'375975'),
             (14.5,541,1.57,'355670'),(32.5,541,1.57,'bd4936'),(35.5,541,1.57,'e8e3d2'),
@@ -519,6 +563,7 @@ for row in [(3.58,45,1.56,'bf4a38'),(-2.4,71,-1.58,'446981'),(4,155,1.56,'dfddd1
     park(*row)
 def street_detail(kind,x,y,*args):
     h=land(x,y)
+    if kind in ('mail','drive','garage','bin','picnic','pole'):return turf_detail(kind,x,y,*args)
     if kind=='lamp':
         round_shape(x,y,[(h-.18,.23),(h+.16,.23),(h+.65,.14),(h+.85,.07),(h+4.7,.065),(h+4.91,.28)],'273945',10)
         round_shape(x,y,[(h+4.91,.22),(h+5.48,.34)],'fff4ad',8)
@@ -585,6 +630,14 @@ for X,Y in [(231,727),(251,727),(231,796),(251,796),(143,703),(256,820)]:
     details[cell(X,Y)].append(('bench',X,Y,0))
 
 corner=min(range(len(homes)),key=lambda i:hypot(homes[i][0]-25.11,homes[i][1]+13.66))
+def door_side(x,y,t):
+    a,b,c,e,*_=min(named(x,y),key=lambda s:dist(x,y,s))
+    U=c-a;V=e-b;k=clamp(((x-a)*U+(y-b)*V)/(U*U+V*V),0,1)
+    A=a+k*U-x;B=b+k*V-y
+    f=A*cos(t)+B*sin(t);j=B*cos(t)-A*sin(t)
+    return f,j,hypot(A,B)
+
+porches={}
 def building(i):
     x,y,w,d,t,roof=homes[i]
     rng=random.Random(i+44)
@@ -621,19 +674,31 @@ def building(i):
                         if axis:part(s*w/2,a,base,depth,width,H,col)
                         else:part(a,s*d/2,base,width,depth,H,col)
     # Place doors on the side facing the nearest street.
-    a,b,c,e,*_=min(named(x,y),key=lambda s:dist(x,y,s))
-    U=c-a;V=e-b;k=clamp(((x-a)*U+(y-b)*V)/(U*U+V*V),0,1)
-    A=a+k*U-x;B=b+k*V-y
-    f=A*cos(t)+B*sin(t);j=B*cos(t)-A*sin(t)
+    f,j,gap=door_side(x,y,t)
     if abs(f)>abs(j):part(math.copysign(w/2,f),0,0,.28,1.4,2.42,'644633')
     else:part(0,math.copysign(d/2,j),0,1.4,.28,2.42,'644633')
-    if not works and 65<w*d<300 and 7<hypot(A,B)<31:
-        theta=t+(0 if f>0 else pi) if abs(f)>abs(j) else t+math.copysign(pi/2,j)
-        radius=(w if abs(f)>abs(j) else d)/2
+    if i in porches:
+        theta,radius=porches[i]
         U,V=cos(theta),sin(theta)
         def porch(u,v,height,W,D,H,col):
             box(x+(radius+u)*U-v*V,y+(radius+u)*V+v*U,z+height,W,D,H,col,theta)
-        if radius+3<hypot(A,B)-4:
+        if radius+3<gap-4:
+            if hypot(x,y)<235:
+                trim='287879' if i==corner else ['364e66','8c453d','386253','665776'][i%4]
+                porch(.16,0,.32,.07,1.25,2.05,trim)
+                porch(.21,0,1.46,.05,.85,.68,'456478')
+                porch(.25,.45,1.22,.1,.085,.09,'e8bd65')
+                porch(.15,-1,1.88,.27,.21,.36,'fff4d6')
+                porch(.15,-1,2.24,.33,.29,.08,'35404c')
+                porch(.85,0,.345,.69,1.11,.025,'985536')
+                if i==corner:
+                    # Paw-print mat and a water dish for YK.
+                    for a,b,r in [(.74,0,.145),(.96,0,.064),(.91,-.17,.059),(.91,.17,.059)]:
+                        X=x+(radius+a)*U-b*V;Y=y+(radius+a)*V+b*U
+                        round_shape(X,Y,[(z+.373,r),(z+.374,0)],'ffd67b',10)
+                    X=x+(radius+1.3)*U+V;Y=y+(radius+1.3)*V-U
+                    round_shape(X,Y,[(z+.34,.22),(z+.48,.18),(z+.48,.145)],'e86345',12)
+                    round_shape(X,Y,[(z+.463,.15),(z+.463,0)],'71cce9',12)
             porch(.94,0,-.62,1.9,3.75,.96,'b4ad9e')
             porch(2.07,0,-.4,.48,1.88,.57,'c4bcaa')
             porch(1,0,2.78,2.28,4.05,.17,'faf1dc')
@@ -642,8 +707,8 @@ def building(i):
                 porch(1.72,side*1.65,.32,.16,.16,2.54,'f4eee0')
                 porch(1,side*1.65,1.08,1.65,.08,.1,'f4eee0')
                 for k in range(6):porch(.24+k*.25,side*1.65,.34,.06,.06,.75,'eee5d5')
-            path(x+(radius+2)*U,y+(radius+2)*V,x+(hypot(A,B)-6.8)*U,y+(hypot(A,B)-6.8)*V,.66,'cbbfa9',.075)
-road_labels=[]
+            path(x+(radius+2)*U,y+(radius+2)*V,x+(gap-6.8)*U,y+(gap-6.8)*V,.66,'cbbfa9',.075)
+road_labels=defaultdict(list)
 def pavement():
     for a,b,x,y,w,name in segments:
         length=hypot(x-a,y-b)
@@ -665,7 +730,8 @@ def pavement():
             node.setScale(min(1.1,6.35/label.getWidth()),1,3.4)
             node.setZ(-1.12)
             slope=math.degrees(math.atan2(land(X+u,Y+v)-land(X-u,Y-v),2))
-            road_labels.append((root,X,Y,u,v,math.degrees(math.atan2(-u,-v)),slope))
+            root.hide()
+            road_labels[cell(X,Y)].append((root,X,Y,u,v,math.degrees(math.atan2(-u,-v)),slope))
 # Close-range scenery is streamed separately, so moving across town does
 # not require generating every flower bed or fence in the city.
 yards=defaultdict(list)
@@ -710,10 +776,168 @@ def on_fence(x,y):
     return any(abs((x-a)*u+(y-b)*v)<.25 and abs((y-b)*u-(x-a)*v)<half+.17
                for a,b,u,v,half in fences.get(cell(x,y),()))
 
+# Home Turf scenery. Keep solid objects in the same grid as buildings.
+def home_turf():
+    drives=[]
+    def clear_site(x,y,r):
+        return (not blocked(x,y,r) and not on_fence(x,y)
+                and all(dist(x,y,s)>s[4]+r+.3 for s in local(x,y))
+                and all(hypot(x-a,y-b)>r+.28 for a,b in trees_by[cell(x,y)]))
+    for i,(x,y,w,d,t,_) in enumerate(homes):
+        if hypot(x,y)>235 or i in commercial or i in fronts or not 65<w*d<300:continue
+        if -130<x<0 and 90<y<225:continue
+        road=min(named(x,y),key=lambda s:dist(x,y,s))
+        if road[4]!=4.1:continue
+        a,b,c,e=road[:4];L=hypot(c-a,e-b)
+        U,V=(c-a)/L,(e-b)/L
+        along=(x-a)*U+(y-b)*V
+        if not 0<along<L:continue
+        gap=(y-b)*U-(x-a)*V
+        angle=math.atan2(V,U)-math.copysign(pi/2,gap)
+        gap=abs(gap)
+        if not 11<gap<30:continue
+        C,S=cos(angle),sin(angle)
+        width=abs(w*sin(t-angle))+abs(d*cos(t-angle))
+        def pt(u,v):return x+u*C-v*S,y+u*S+v*C
+        def add(kind,u,v,value=0):
+            X,Y=pt(u,v)
+            details[cell(X,Y)].append((kind,X,Y,angle,value))
+        for side in ((1,-1) if i%2 else (-1,1)):
+            off=side*(width/2+2.25)
+            X,Y=pt(0,off)
+            if any(hypot(X-A,Y-B)<4 for A,B in drives):continue
+            if any(not clear_site(*pt(j,off),1.62) for j in range(-3,int(gap-6))):continue
+            if any(dist(*pt(gap-5,off),s)<s[4]+3 for s in local(x,y) if s[5]!=road[5]):continue
+            drives.append((X,Y))
+            add('drive',-3,off,gap-1.2)
+            if i%3!=1:
+                add('car',.25,off,['457183','8d4842','ddd9cd','455064','508075'][i%5])
+                perch(*pt(.25,off),4.32,1.9,angle,'car')
+            if clear_site(*pt(-5.6,off),2.55) and clear_site(*pt(-7.5,off),2.2):
+                add('garage',-5.6,off,i)
+                block(*pt(-5.6,off),5.2,4.2,angle)
+            if clear_site(*pt(3.6,off+side*2),.58) and all(dist(*pt(3.6,off+side*2),s)>8.5 for s in local(x,y) if s[4]==4.1):
+                add('bin',3.6,off+side*2,i)
+                perch(*pt(3.6,off+side*2),.72,.66,angle,'bin')
+            break
+        for side in (1,-1):
+            A,B=pt(gap-5.25,side*2.55)
+            if any(abs(dist(A,B,s)-7)<1.3 for s in local(A,B) if s[4]==4.1) or not clear_site(A,B,.45) or any(hypot(A-p,B-q)<1.2 for _,p,q,*_ in details[cell(A,B)]):continue
+            add('mail',gap-5.25,side*2.55,i)
+            block(A,B,.44,.28,angle)
+            break
+        if (i%3==0 or i==corner) and clear_site(*pt(-6.3,0),1.6):
+            add('picnic',-6.3,0,i)
+            perch(*pt(-6.3,0),1.68,2,angle,'picnic')
+    # One run of overhead lines along the residential side of Roche.
+    poles=[]
+    for a,b,c,d,w,name in segments:
+        if name!='North Roche Street' or min(abs(b),abs(d))>210 or abs(a)>20:continue
+        for j in range(max(1,round(abs(d-b)/40))):
+            f=(j+.5)/max(1,round(abs(d-b)/40))
+            X=a+(c-a)*f-5.55;Y=b+(d-b)*f
+            if any(abs(dist(X,Y,s)-7)<1.3 for s in local(X,Y) if s[4]==4.1) or not clear_site(X,Y,.36) or any(hypot(X-p,Y-q)<2 for _,p,q,*_ in details[cell(X,Y)]):continue
+            poles.append((Y,X))
+    prev=None
+    for Y,X in sorted(poles):
+        details[cell(X,Y)].append(('pole',X,Y,0,prev))
+        block(X,Y,.25,.25)
+        prev=X,Y
+home_turf()
+
+def index_solids():
+    for rows in details.values():
+        for kind,x,y,*args in rows:
+            if kind=='lamp':solid(x,y,.46,.46)
+            elif kind=='corner':solid(x+5.35,y+5.35,.09,.09)
+            elif kind=='bench':perch(x,y,2.06,.62,args[0],'bench')
+    for i,(x,y,w,d,t,_) in enumerate(homes):
+        if i in fronts or i in commercial or i==1985 or not 65<w*d<300:continue
+        if -118<x<-10 and 99<y<182 or hypot(x+104,y-209)<5:continue
+        f,j,gap=door_side(x,y,t)
+        theta=t+(0 if f>0 else pi) if abs(f)>abs(j) else t+math.copysign(pi/2,j)
+        radius=(w if abs(f)>abs(j) else d)/2
+        if not (7<gap<31 and radius+3<gap-4):continue
+        porches[i]=theta,radius
+        U,V=cos(theta),sin(theta)
+        a,b=x+radius*U,y+radius*V
+        for key in prop_cells(a,b,3):decks[key].append((a,b,U,V,land(x,y)))
+        for side in (-1,1):
+            solid(x+(radius+.92)*U-side*1.65*V,y+(radius+.92)*V+side*1.65*U,1.8,.16,theta)
+    x,y=homes[1985][:2]
+    block(x,y,27.65,34.65)
+    for side in (-1,1):
+        block(x,y+side*17.9,7.4,1.82)
+        block(x+side*14.4,y,1.82,7.4)
+    block(-9,165,.24,4)
+    block(-26,145,22,22)
+index_solids()
+
+def index_roofs():
+    def add(x,y,w,d,t,z,rise=0):
+        for key in prop_cells(x,y,(w+d)/2+2):
+            roofs[key].append((x,y,w/2,d/2,cos(t),sin(t),z,rise))
+    for i,(x,y,w,d,t,_) in enumerate(homes):
+        if i in fronts or i==1985:continue
+        works=i in commercial or -118<x<-10 and 99<y<182 or hypot(x+104,y-209)<5
+        h=6 if works else 3 if w*d<68 else random.Random(i+44).choice([3.65,3.8,4,6.25])
+        if i in (corner,161):h=3.55
+        if works or w*d>425:add(x,y,w+.5,d+.5,t,land(x,y)+h+.38)
+        else:add(x,y,w+.8,d+.86,t,land(x,y)+h-.12,min(3,d*.21)+.12)
+    for rows in details.values():
+        for kind,x,y,*args in rows:
+            if kind=='garage':add(x,y,5.6,4.6,args[0],land(x,y)+3.02)
+index_roofs()
+
+def turf_detail(kind,x,y,t,n):
+    h=land(x,y);C,S=cos(t),sin(t)
+    def part(u,v,z,w,d,H,c):
+        box(x+u*C-v*S,y+u*S+v*C,h+z,w,d,H,c,t)
+    if kind=='drive':
+        path(x,y,x+n*C,y+n*S,1.58,'c4bcae',.105)
+        for k in range(2,int(n-1),3):
+            a=x+k*C;b=y+k*S
+            path(a-1.55*S,b+1.55*C,a+1.55*S,b-1.55*C,.014,'958e83',.121)
+    elif kind=='garage':
+        part(0,0,-.6,5.2,4.2,3.4,['ddd2bc','f3eee3','9eb6b5'][n%3])
+        part(0,0,2.8,5.6,4.6,.22,'565763')
+        part(2.61,0,-.16,.06,3.56,2.65,'686a68')
+        for j in range(5):part(2.66,0,j*.49,.06,3.44,.46,'e9e4d9')
+        for j in range(4):part(2.71,(j-1.5)*.8,1.99,.05,.65,.3,'456478')
+    elif kind=='mail':
+        part(0,0,-.16,.12,.12,1.28,'906544')
+        part(0,0,1.06,.54,.31,.27,'344956')
+        part(0,0,1.33,.52,.25,.06,'50636b')
+        part(.273,0,1.1,.012,.22,.13,'efe6cd')
+        part(.04,.17,1.22,.035,.035,.32,'da4431')
+        part(.10,.17,1.46,.15,.04,.09,'ed4834')
+    elif kind=='bin':
+        part(0,0,.06,.64,.6,.91,'296654' if n%2 else '37526c')
+        part(0,0,.97,.72,.66,.09,'25383e')
+        for s in (-1,1):part(-.24,s*.29,0,.22,.075,.23,'23292c')
+    elif kind=='picnic':
+        for j in range(-2,3):part(j*.17,0,.76,.16,2,.07,'b77743')
+        for s in (-1,1):
+            part(s*.69,0,.42,.31,2,.085,'ba814d')
+            part(0,s*.7,.32,1.65,.1,.11,'885939')
+            for k in (-1,1):part(k*.32,s*.7,-.14,.1,.11,.9,'99633d')
+    elif kind=='pole':
+        part(0,0,-.35,.24,.24,8.9,'775339')
+        part(0,0,8.1,2.38,.15,.17,'8c6846')
+        for off in (-1,1):
+            part(off,0,8.27,.11,.11,.24,'455058')
+            if not n or hypot(x-n[0],y-n[1])>76:continue
+            def wire(f):
+                return (x+off+(n[0]-x)*f,y+(n[1]-y)*f,h+8.5+(land(*n)-h)*f-3*f*(1-f))
+            for k in range(10):
+                a,b,z=wire(k/10);p,q,r=wire((k+1)/10)
+                mesh.face('353842',(a,b,z),(p,q,r),(p+.035,q,r-.045),(a+.035,b,z-.045))
+
 def garden(key):
     global mesh
     mesh=Mesh()
     for kind,x,y,angle,value in yards[key]:
+        yield
         U,V=cos(angle),sin(angle)
         def spot(u,v):
             a=x+u*U-v*V;b=y+u*V+v*U
@@ -748,24 +972,20 @@ def garden(key):
     return mesh.finish()
 
 garden_nodes={}
-def gardens_near(x,y):
-    a,b=garden_cell(x,y)
-    for key in list(garden_nodes):
-        if max(abs(a-key[0]),abs(b-key[1]))>3:garden_nodes.pop(key).removeNode()
-    for distance in range(2):
-        for i in range(a-distance,a+distance+1):
-            for j in range(b-distance,b+distance+1):
-                key=i,j
-                if key in yards and key not in garden_nodes:
-                    garden_nodes[key]=garden(key)
-
-
 # Fit a rigid chassis to four tire contacts on the same triangles as path().
 from panda3d.core import Vec3, Mat4
 import bisect, heapq
+paving=defaultdict(list)
+for rows_in_tile in roads_by.values():
+    for road in rows_in_tile:
+        a,b,c,d,w,_=road
+        if w!=4.1:continue
+        for i in range(int((min(a,c)-5)//24),int((max(a,c)+5)//24)+1):
+            for j in range(int((min(b,d)-5)//24),int((max(b,d)+5)//24)+1):
+                paving[i,j].append(road)
 def asphalt(x,y):
     height=None
-    for a,b,c,d,w,_ in nearby.get(cell(x,y),()):
+    for a,b,c,d,w,_ in paving.get((int(x//24),int(y//24)),()):
         if w!=4.1 or x<min(a,c)-5 or x>max(a,c)+5 or y<min(b,d)-5 or y>max(b,d)+5:continue
         dx,dy=c-a,d-b
         L=hypot(dx,dy);U,V=dx/L,dy/L
@@ -776,6 +996,31 @@ def asphalt(x,y):
         z=(1-u)*corner(i,-1)+v*corner(i+1,1)+(u-v)*corner(i+1,-1) if u>=v else (1-v)*corner(i,-1)+u*corner(i+1,1)+(v-u)*corner(i,1)
         height=max(z+.14,height if height is not None else -999)
     return height if height is not None else land(x,y)+(.105 if 9<x<40 and 536<y<556 else .02)
+
+def foot_level(x,y):
+    road=any(dist(x,y,s)<s[4] for s in nearby[cell(x,y)])
+    return floor_height(x,y)+(.16 if road else .055)
+
+@lru_cache(maxsize=256)
+def parked_plane(x,y,C,S):
+    fl,fr,rl,rr=[asphalt(x+C*u-S*v,y+S*u+C*v) for u in (1.37,-1.37) for v in (-.85,.85)]
+    return (fl+fr+rl+rr)/4-.009,(fl+fr-rl-rr)/5.48,(fl+rl-fr-rr)/3.4
+
+def perch_top(x,y,margin=0):
+    top=-float('inf')
+    for a,b,w,d,C,S,kind in perches.get(prop_key(x,y),()):
+        u=(x-a)*C+(y-b)*S;v=(y-b)*C-(x-a)*S
+        if abs(u)>w+margin or abs(v)>d+margin:continue
+        if kind=='car':
+            z,p,q=parked_plane(a,b,C,S)
+            # Front and rear glass slope down from the cabin to the body.
+            cabin=clamp(min((1.32-u)/.73,(u+1.65)/.58),0,1)
+            h=z+p*u+q*v+.91+.63*cabin
+        elif kind=='picnic':h=land(a,b)+(.83 if abs(u)<.43 else .505)
+        elif kind=='bench':h=land(a,b)+(1.03 if v>.2 else .555)
+        else:h=land(a,b)+1.06
+        top=max(top,h)
+    return top
 
 def vehicle_pose(node,x,y,t):
     C,S=cos(t),sin(t)
@@ -867,6 +1112,20 @@ for start,neighbors in network.items():
         loop=Loop(points)
         if loop.length>190 and loop.stops:routes.append(loop)
 
+def touches_car(x,y,a,b,t):
+    dx,dy=x-a,y-b
+    if abs(dx)>3.1 or abs(dy)>3.1:return False
+    u,v=cos(t),sin(t)
+    return abs(dx*u+dy*v)<2.70 and abs(dy*u-dx*v)<1.44
+
+def car_deck(car,x,y,margin=0):
+    C,S=cos(car.t),sin(car.t)
+    u=(x-car.x)*C+(y-car.y)*S
+    v=(y-car.y)*C-(x-car.x)*S
+    if abs(u)>2.16+margin or abs(v)>.95+margin:return -float('inf')
+    z,p,q=parked_plane(car.x,car.y,C,S)
+    return z+p*u+q*v+.91+.63*clamp(min((1.32-u)/.73,(u+1.65)/.58),0,1)
+
 class Driver:
     def __init__(self,route,d,paint,speed):
         self.route=route;self.d=d;self.cruise=speed
@@ -913,8 +1172,14 @@ class Driver:
         brake=target<self.speed-.1 or target<.8
         self.speed=clamp(target,max(0,self.speed-6*dt),self.speed+2.45*dt)
         if dt and self.speed*dt>lead:self.speed=lead/dt
-        self.d+=dt*self.speed
-        self.x,self.y,self.t=self.route.pose(self.d)
+        dest=self.d+dt*self.speed
+        pose=self.route.pose(dest)
+        if player and touches_car(*player,*pose):
+            self.speed=0
+            self.brakes.show()
+            return
+        self.d=dest
+        self.x,self.y,self.t=pose
         vehicle_pose(self.node,self.x,self.y,self.t)
         if brake:self.brakes.show()
         else:self.brakes.hide()
@@ -960,11 +1225,13 @@ def grounds(key):
     mesh=Mesh()
     X,Y=[k*TILE for k in key]
     for a in range(X,X+TILE,8):
+        yield
         for b in range(Y,Y+TILE,8):
             mesh.face('8eb569',*((x,y,land(x,y)) for x,y in [(a,b),(a+8,b),(a+8,b+8),(a,b+8)]),l=.98+.025*sin(a*.073)*cos(b*.1))
     for color,q in areas_by[key]:
         mesh.face(color,*[(a,b,land(a,b)+.05) for a,b in q])
     for a,b,x,y,w,name in roads_by[key]:
+        yield
         if w==14:continue
         if w==1.2:
             path(a,b,x,y,1.5,'817977',.09)
@@ -981,11 +1248,13 @@ def grounds(key):
                 path(a+u,b+v,x+u,y+v,.77,'d6cebb',.072)
     rng=random.Random(X+Y*50000)
     for x,y in trees_by[key]:
+        yield
         z=land(x,y);h=rng.uniform(5,12)
         box(x,y,z-.4,.4,.4,h*.62,'765135')
         round_shape(x,y,[(z+h*.37,0),(z+h*.51,h*.29),(z+h*.78,h*.32),(z+h*.96,h*.19),(z+h*1.04,0)],rng.choice(['669a46','497d4a','82a849','517f37']),8)
         round_shape(x,y,[(z+.045,h*.32),(z+.05,0)],'739755',9)
     for detail in details[key]:
+        yield
         if detail[0]!="car":street_detail(*detail)
     if lighting==2:
         # Soft gradients on paving below the lanterns.
@@ -1010,22 +1279,71 @@ def grounds(key):
         glow=halos.finish();glow.reparentTo(root);glow.setTransparency(TransparencyAttrib.MAlpha)
         glow.setDepthWrite(False);glow.setColorScaleOff(1)
     for i in houses_by[key]:
+        yield
         x,y=homes[i][:2]
         if hypot(x+26,y-145)<3:continue
         mesh=Mesh();building(i);house_nodes[i]=mesh.finish();house_nodes[i].reparentTo(root)
     return root
 house_nodes={}
 loaded={}
+# Each generator owns its partially built mesh while other game code runs.
+pending={}
+def run_slice(key,is_garden,deadline):
+    global mesh
+    job=(is_garden,key)
+    if job not in pending:
+        pending[job]=[garden(key) if is_garden else grounds(key),None]
+    state=pending[job]
+    saved=mesh
+    try:
+        mesh=state[1]
+        while True:
+            next(state[0])
+            if time.perf_counter()>=deadline:
+                state[1]=mesh
+                return False
+    except StopIteration as done:
+        (garden_nodes if is_garden else loaded)[key]=done.value
+        del pending[job]
+        return True
+    finally:mesh=saved
+
+def cancel_job(job):
+    small,key=job
+    iterator,_=pending.pop(job)
+    if not small:
+        root=iterator.gi_frame.f_locals.get('root')
+        if root is not None:root.removeNode()
+        for i in houses_by[key]:house_nodes.pop(i,None)
+    iterator.close()
+
 def stream(x,y):
-    a,b=cell(x,y)
+    a,b=cell(x,y);gx,gy=garden_cell(x,y)
+    cold=(a,b) not in loaded
+    for small,key in list(pending):
+        i,j=key
+        if (max(abs(i-gx),abs(j-gy))>2 if small else max(abs(i-a),abs(j-b))>3):
+            cancel_job((small,key))
     for key in list(loaded):
-        if max(abs(key[0]-a),abs(key[1]-b))>4:
+        if max(abs(key[0]-a),abs(key[1]-b))>3:
             loaded.pop(key).removeNode()
             for i in houses_by[key]:house_nodes.pop(i,None)
-    missing=sorted(((i,j) for i in range(a-3,a+4) for j in range(b-3,b+4) if (i,j) not in loaded),key=lambda k:hypot(k[0]-a,k[1]-b))
-    for key in missing:
-        loaded[key]=grounds(key)
-        if max(abs(key[0]-a),abs(key[1]-b))>1:break
+    for key in list(garden_nodes):
+        if max(abs(key[0]-gx),abs(key[1]-gy))>2:garden_nodes.pop(key).removeNode()
+    jobs=[]
+    for radius,size,small,cx,cy,cache in ((2,160,False,a,b,loaded),(1,48,True,gx,gy,garden_nodes)):
+        for i in range(cx-radius,cx+radius+1):
+            for j in range(cy-radius,cy+radius+1):
+                key=i,j
+                if key in cache or (small and key not in yards):continue
+                dx=max(0,abs(x-(i+.5)*size)-size*.5)
+                dy=max(0,abs(y-(j+.5)*size)-size*.5)
+                jobs.append((hypot(dx,dy)+(20 if small else 0),small,key))
+    deadline=time.perf_counter()+.003
+    for distance,small,key in sorted(jobs):
+        if cold and distance<75:
+            run_slice(key,small,float('inf'))
+        elif time.perf_counter()>=deadline or not run_slice(key,small,deadline):break
 def raceway():
     global mesh
     mesh=Mesh()
@@ -1041,6 +1359,13 @@ def raceway():
         rings.append([(x+u*r/length,y+v*r/length,8+h) for r,h in [(-15,.22),(-12,.22),(11,.22),(14,.22),(14,1.35),(14.5,1.35)]])
     for i,line in enumerate(rings):
         prev=rings[i-1]
+        # The retaining wall uses the same jump rules as yard fences.
+        a,b,_=prev[4];c,d,_=line[4]
+        length=hypot(c-a,d-b)
+        if length:
+            X,Y=(a+c)/2,(b+d)/2
+            for tile in cells(X,Y,length/2+1):
+                fences[tile].append((X,Y,(d-b)/length,(a-c)/length,length/2))
         for j,c in enumerate(['d0a270','a97650','bf905e','f5f3eb','e74a34']):
             mesh.face(c,prev[j],prev[j+1],line[j+1],line[j])
         mesh.face('b7a383',(-990,-131,8.08),prev[0],line[0])
@@ -1053,6 +1378,7 @@ def raceway():
         box(a+87,b+sign*12.4,21,61,.2,2,'31546a')
         for j in range(7):
             px=a+29*j
+            block(px,b+sign*21,.55,.55)
             box(px,b+sign*21,8,.55,.55,25,'525769')
             box(px,b+sign*21,32,6,1,2,'fff6cc')
     for i in range(24):
@@ -1180,16 +1506,18 @@ class Kitty:
             self.body.hide();self.shadow.hide()
             return
         self.body.show();self.shadow.show()
-        running=app.moving and 'shift' in app.keys
+        running=app.sprinting
         airborne=app.alt>0 and app.v!=0
-        self.stride+=min(distance,1.0)*(4.1 if running else 5.6)
+        self.stride+=min(distance,1.0)*(6.8 if running else 9.2)
         phase=self.stride
-        z=land(self.x,self.y)
-        road=any(dist(self.x,self.y,s)<s[4] for s in nearby[cell(self.x,self.y)])
-        base=z+(.16 if road else .055)
-        self.shadow.setPos(self.x,-self.y,base-.006)
+        base=foot_level(self.x,self.y)
+        surface=max(base,perch_top(self.x,self.y))
+        roof=roof_at(self.x,self.y)
+        if roof<=base+app.alt+.15:surface=max(surface,roof)
+        if app.ride:surface=base+app.alt
+        self.shadow.setPos(self.x,-self.y,surface+.006)
         self.shadow.setH(-math.degrees(app.facing))
-        self.shadow.setAlphaScale(.34/(1+app.alt))
+        self.shadow.setAlphaScale(.34/(1+max(0,base+app.alt-surface)))
         self.body.setPos(self.x,-self.y,base+app.alt)
         self.body.setH(-math.degrees(app.facing))
         bounce=.008*sin(self.t*3) if not app.moving else .022*abs(sin(phase))
@@ -1207,9 +1535,74 @@ class Kitty:
         for leg,side,end in self.legs:
             wave=phase+(pi if side<0 else 0)+(pi*.72 if end<0 else 0)
             if running:wave=phase+(pi if end<0 else 0)+side*.4
-            lift=max(0,sin(wave)) if app.moving else 0
-            leg.setZ(.24+.052*lift)
-            leg.setP(-end*40 if airborne else (40 if running else 26)*cos(wave) if app.moving else 0)
+            # Constant rearward paw speed on the ground, raised return swing.
+            cycle=(wave/(2*pi))%1
+            stance=.36 if running else .48
+            reach=pi*stance/(6.8 if running else 9.2)
+            swing=max(0,(cycle-stance)/(1-stance))
+            offset=reach*(1-2*cycle/stance if cycle<stance else -cos(pi*swing))
+            lift=(.10 if running else .072)*sin(pi*swing)
+            if airborne or not app.moving:offset=lift=0
+            pitch=math.asin(offset/.26)
+            leg.setY(.193*end+offset-.194*sin(pitch))
+            leg.setZ(.046+.194*cos(pitch)-.02*sin(pitch)+lift)
+            leg.setP(-end*40 if airborne else math.degrees(pitch))
+
+class Stamina:
+    capacity=8.0
+    recover_at=2.0
+    def __init__(self):
+        self.remaining=self.capacity
+        self.tired=False
+        self.delay=0.
+
+    def sprint_time(self,dt,held):
+        return min(dt,self.remaining) if held and not self.tired else 0.
+
+    def update(self,dt,spent,moving):
+        if spent>0:
+            self.remaining=max(0.,self.remaining-spent)
+            self.delay=.65
+            if self.remaining<1e-7:
+                self.remaining=0.
+                self.tired=True
+        else:
+            elapsed=max(0.,dt-self.delay)
+            self.delay=max(0.,self.delay-dt)
+            rate=1.0 if moving else 2.0
+            self.remaining=min(self.capacity,self.remaining+elapsed*rate)
+            if self.remaining>=self.recover_at:self.tired=False
+
+class SprintMeter:
+    def __init__(self,parent):
+        from panda3d.core import CardMaker
+        self.root=parent.attachNewNode('Stamina')
+        self.root.setPos(.055,0,.156)
+        def card(left,right,bottom,top,rgb,layer):
+            shape=CardMaker('meter');shape.setFrame(0,right-left,bottom,top)
+            p=self.root.attachNewNode(shape.generate());p.setX(left)
+            p.setColor(*rgb,1);p.setBin('fixed',layer)
+            return p
+        card(-.022,.728,-.024,.097,(.035,.105,.15),4)
+        card(0,.705,0,.027,(.18,.28,.32),5)
+        self.fill=card(0,.705,0,.027,(1,1,1),6)
+        card(.175,.179,0,.027,(.05,.14,.18),7)
+        self.label=OnscreenText(parent=self.root,text='STAMINA',pos=(0,.049),scale=.037,
+            align=TextNode.ALeft,fg=(1,.97,.84,1),mayChange=True)
+        self.value=OnscreenText(parent=self.root,text='8.0 s',pos=(.705,.049),scale=.037,
+            align=TextNode.ARight,fg=(1,1,1,1),mayChange=True)
+        for text in (self.label,self.value):text.setBin('fixed',8)
+    def draw(self,pool,running,fly):
+        if fly:self.root.hide();return
+        self.root.show()
+        fraction=pool.remaining/pool.capacity
+        self.fill.setSx(max(.0001,fraction))
+        color=(1,.36,.23) if pool.tired else ((1,.71,.19) if fraction<.4 else (.29,.88,.69))
+        self.fill.setColor(*color,1)
+        label='CATCHING BREATH' if pool.tired else ('SPRINTING' if running else 'STAMINA')
+        value=f'{pool.remaining:.1f} s'
+        if self.label.getText()!=label:self.label.setText(label)
+        if self.value.getText()!=value:self.value.setText(value)
 
 class Walk(ShowBase):
     def __init__(self):
@@ -1217,7 +1610,12 @@ class Walk(ShowBase):
         global scene_root
         scene_root=self.render
         self.disableMouse()
-        self.traffic=Traffic();self.accept("t",self.traffic.toggle)
+        self.meter=SprintMeter(self.a2dBottomLeft)
+        self.visible=set();self.showfps=False
+        self.danger=False;self.gameover=False;self.lives=9;self.immunity=0;self.status=''
+        self.traffic=Traffic();self.accept("t",self.switch_traffic)
+        self.accept("h",self.traffic_mode);self.accept("f3",self.toggle_fps)
+        self.health=OnscreenText(parent=self.a2dTopCenter,pos=(0,-.26),scale=.048,fg=(1,.86,.4,1),bg=(.05,.08,.15,.87),mayChange=True)
         self.bankclock=StreetClock()
         self.setBackgroundColor(.71,.86,.97,1)
         self.camLens.setFov(84);self.camLens.setNearFar(.09,900)
@@ -1225,10 +1623,11 @@ class Walk(ShowBase):
         landscape()
         self.haze=fog;self.mode=0;self.sky,self.clouds=sky(0);self.kitty=Kitty();self.catview=False
         self.hud=OnscreenText(parent=self.a2dTopLeft,pos=(.05,-.09),scale=.051,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87),mayChange=True)
-        self.help=OnscreenText(parent=self.a2dBottomLeft,text=' WASD walk    Shift run    Space jump    Mouse orbit    Tab cursor    T traffic   L lighting   B directory   1 track   2 square   3 gym   4 bank    F fly    E/Q height    R reset    Y kitty cam    C paint    Esc exit ',pos=(.04,.055),scale=.029,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87))
+        self.help=OnscreenText(parent=self.a2dBottomLeft,text=' WASD move   Shift run    Space jump/hold to climb  Mouse orbit    Tab cursor    T traffic   H hazard   F3 fps   L lighting   B directory   1 track   2 square   3 gym   4 bank    F fly    E/Q height    R reset    Y kitty cam    C paint    Esc exit ',pos=(.04,.055),scale=.026,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87))
         self.keys=set();self.last=None
         from panda3d.core import KeyboardButton
         self.buttons={c:KeyboardButton.asciiKey(c) for c in 'wasdeq'}
+        self.buttons['space']=KeyboardButton.space()
         for name in ('arrow_left','arrow_right','arrow_up','arrow_down','shift','lshift','rshift'):
             self.buttons[name]=getattr(KeyboardButton,name.replace('arrow_', ''))()
         self.accept('l',self.light)
@@ -1273,6 +1672,47 @@ class Walk(ShowBase):
             self.signs.append((X,Y,label))
         self.nearest=OnscreenText(parent=self.a2dBottomCenter,pos=(0,.16),scale=.046,fg=(1,.89,.64,1),bg=(.04,.12,.18,.9),mayChange=True)
         self.taskMgr.add(self.tick,'walk')
+    def traffic_mode(self):
+        if self.directory:return
+        if self.gameover:
+            self.lives=9;self.gameover=False;self.reset()
+        else:self.danger=not self.danger
+        if self.danger and not self.traffic.enabled:self.traffic.toggle()
+        self.immunity=3.
+        self.status=''
+    def switch_traffic(self):
+        if self.gameover:return
+        self.traffic.toggle()
+        if not self.traffic.enabled:self.danger=False
+    def check_traffic(self,dt):
+        self.immunity=max(0,self.immunity-dt)
+        if not self.danger or self.fly or self.immunity>0 or self.gameover:return
+        for car in self.traffic.cars:
+            if car is self.ride or car.speed<.35:continue
+            if self.alt>.65 and foot_level(self.x,self.y)+self.alt>=car_deck(car,self.x,self.y,.56)-.08:continue
+            if not touches_car(self.x,self.y,car.x,car.y,car.t):continue
+            self.lives-=1
+            self.immunity=4.
+            if self.lives==0:
+                self.gameover=True
+                self.status='All nine lives used. Press H to start again.'
+                return
+            self.status='Hit by traffic!  -1 life'
+            self.alt=self.v=0;self.grounded=True;self.ride=None;self.drift=(0.,0.)
+            # Find a nearby clear verge, away from crossing lanes and buildings.
+            for r in range(5,35):
+                for j in range(20):
+                    a=self.x+r*cos(j*pi/10);b=self.y+r*sin(j*pi/10)
+                    if not (-3100<a<3900 and -1800<b<4200):continue
+                    if blocked(a,b,1) or on_fence(a,b):continue
+                    if any(dist(a,b,s)<s[4]+1.2 for s in nearby[cell(a,b)]):continue
+                    self.x,self.y=a,b
+                    return
+            self.reset()
+            return
+    def toggle_fps(self):
+        self.showfps=not self.showfps
+        self.setFrameRateMeter(self.showfps)
     def light(self):
         if self.directory:return
         self.mode=(self.mode+1)%3
@@ -1283,6 +1723,7 @@ class Walk(ShowBase):
         self.kitty.body.setColorScaleOff(1)
         for key in list(loaded):
             loaded.pop(key).removeNode()
+        for job in list(pending):cancel_job(job)
         house_nodes.clear()
         global lighting
         lighting=self.mode
@@ -1358,14 +1799,17 @@ class Walk(ShowBase):
         self.catview=not self.catview
         self.pitch=-10 if self.catview else -9
     def reset(self):
+        self.stamina=Stamina();self.sprinting=False
         self.catview=False
         self.facing=pi+.30;self.moving=False
-        self.x=self.y=self.alt=self.v=0
+        self.x=self.y=self.alt=self.v=0;self.grounded=True
+        self.ride=None;self.drift=(0.,0.);self.grab_limit=-float('inf')
         self.yaw=pi+.30;self.pitch=-9;self.fly=False;self.note=''
     def paint(self):
         global mesh
         if not house_nodes:return
         i=min(house_nodes,key=lambda j:hypot(self.x-homes[j][0],self.y-homes[j][1]))
+        if cell(*homes[i][:2]) not in loaded:return
         if i in (corner,161):self.note="White corner home";return
         PAINT[i]=palette[(palette.index(PAINT[i])+1)%len(palette)] if PAINT.get(i) in palette else palette[0]
         house_nodes[i].removeNode();mesh=Mesh();building(i);house_nodes[i]=mesh.finish()
@@ -1378,12 +1822,20 @@ class Walk(ShowBase):
             except OSError:
                 self.note+='   Session only'
     def jump(self):
-        if not self.fly and (self.alt==0 or self.alt==.76 and self.v==0):self.v=5.4
+        if not self.fly and self.grounded and not self.gameover and not self.directory:
+            self.grab_limit=foot_level(self.x,self.y)+self.alt+4.32
+            if self.ride:
+                self.drift=(self.ride.speed*cos(self.ride.t),self.ride.speed*sin(self.ride.t))
+                self.ride=None
+            self.v=6.85
+            self.grounded=False
     def toggle(self):
-        if self.fly and blocked(self.x,self.y):
-            self.note='Move clear of buildings and trees to land';return
+        if self.fly and (blocked(self.x,self.y) or on_fence(self.x,self.y) or
+                         any(touches_car(self.x,self.y,c.x,c.y,c.t) for c in self.traffic.cars)):
+            self.note='Move to open ground to land';return
+        self.ride=None;self.drift=(0.,0.);self.grab_limit=-float('inf')
         self.fly=not self.fly;self.alt=32 if self.fly else 0
-        self.pitch=-28 if self.fly else 0;self.v=0;self.note=''
+        self.pitch=-28 if self.fly else 0;self.v=0;self.grounded=not self.fly;self.note=''
     def read_keys(self,watcher):
         # Sample all held buttons together, independent of modified key events.
         self.keys={name for name,button in self.buttons.items() if watcher.isButtonDown(button)}
@@ -1414,71 +1866,144 @@ class Walk(ShowBase):
         self.advance(dt)
         return task.cont
     def advance(self,dt):
-        if self.directory:return
+        if self.directory or self.gameover:return
         k=self.keys.__contains__
         self.yaw+=(k('arrow_right')-k('arrow_left'))*dt*1.95
         self.pitch=clamp(self.pitch+(k('arrow_up')-k('arrow_down'))*dt*68,-87,87)
         if not self.fly and not self.catview:self.pitch=clamp(self.pitch,-66,36)
+        # Rotate the rider's local offset with the vehicle, independently of WASD.
+        car=self.ride
+        if car:
+            rx,ry=self.x-car.x,self.y-car.y
+            theta=car.t
+        self.traffic.update(self.x,self.y,dt,self.fly or self.alt>.82 or car is not None or (self.danger and self.immunity<=dt))
+        if car and car in self.traffic.cars:
+            turn=car.t-theta
+            self.x=car.x+rx*cos(turn)-ry*sin(turn)
+            self.y=car.y+ry*cos(turn)+rx*sin(turn)
+            self.facing+=turn
+            self.alt=car_deck(car,self.x,self.y,.001)-foot_level(self.x,self.y)
+        elif car:
+            self.ride=None;self.grounded=False
+        nearby_cars=[c for c in self.traffic.cars if abs(c.x-self.x)<5 and abs(c.y-self.y)<5]
         oldx,oldy=self.x,self.y
         u=k('d')-k('a');v=k('w')-k('s')
-        speed=dt*(18 if self.fly else 3.7)*(2.4 if k('shift') else 1)/max(1,hypot(u,v))
-        dx=speed*(u*cos(self.yaw)+v*sin(self.yaw))
-        dy=speed*(u*sin(self.yaw)-v*cos(self.yaw))
+        heading=self.yaw
+        boost=self.stamina.sprint_time(dt,k('shift') and (u or v) and not self.fly)
+        speed=(18*dt*(2.4 if k('shift') else 1) if self.fly else 3.7*(dt+1.4*boost))/max(1,hypot(u,v))
+        dx=speed*(u*cos(heading)+v*sin(heading))
+        dy=speed*(u*sin(heading)-v*cos(heading))
+        dx+=dt*self.drift[0];dy+=dt*self.drift[1]
         x=clamp(self.x+dx,-3100,3900);y=clamp(self.y+dy,-1800,4200)
+        # Integrate feet in world coordinates so stepping off a roof starts a fall.
+        steps=max(1,math.ceil(max(abs(dx),abs(dy))/.14),math.ceil(dt*60))
+        delta=dt/steps
+        feet=foot_level(oldx,oldy)+self.alt
         def clear(a,b):
-            return not blocked(a,b) and (self.alt>=.76 or not on_fence(a,b) or on_fence(self.x,self.y))
-        steps=max(1,math.ceil(max(abs(dx),abs(dy))/.17))
+            for c in nearby_cars:
+                if touches_car(a,b,c.x,c.y,c.t) and feet<car_deck(c,a,b,.56)-.14:
+                    # A dismount can finish in the bumper buffer. Allow retreat only.
+                    if not touches_car(self.x,self.y,c.x,c.y,c.t):return False
+                    C,S=cos(c.t),sin(c.t)
+                    def clearance(X,Y):
+                        u=(X-c.x)*C+(Y-c.y)*S;v=(Y-c.y)*C-(X-c.x)*S
+                        return max(abs(u)-2.16,abs(v)-.95)
+                    if clearance(a,b)<=clearance(self.x,self.y):return False
+            roof=roof_at(a,b)
+            above=roof!=-float('inf') and feet>=roof-.13
+            if blocked(a,b,skip_perches=True,above=above):return False
+            if feet<foot_level(a,b)+.75 and on_fence(a,b) and not on_fence(self.x,self.y):return False
+            margin=.27 if self.grounded and self.alt<.25 else 0
+            if perch_top(a,b,margin)<=feet+.065:return True
+            # Allow a cat who dropped beside a bumper to leave the clearance zone.
+            return (margin>0 and perch_top(self.x,self.y,margin)>feet+.065
+                    and perch_top(a,b)<=feet+.065)
         for j in range(steps):
+            if not self.fly and not self.grounded:
+                feet+=self.v*delta-6.5*delta**2
+                self.v-=13*delta
             X=self.x+(x-oldx)/steps;Y=self.y+(y-oldy)/steps
-            if self.fly or clear(X,self.y):self.x=X
-            if self.fly or clear(self.x,Y):self.y=Y
+            # Hold jump against an accessible eave for a short scramble.
+            if k('space') and not self.fly and not self.grounded and (dx or dy):
+                reach=.52/hypot(dx,dy)
+                lip=roof_at(self.x+dx*reach,self.y+dy*reach)
+                if feet+.02<lip<=self.grab_limit and self.v>=-2 and lip-feet<2.75:
+                    self.v=max(self.v,4.1)
+            if self.fly or (X!=self.x and clear(X,self.y)):self.x=X
+            if self.fly or (Y!=self.y and clear(self.x,Y)):self.y=Y
+            if self.fly:continue
+            base=foot_level(self.x,self.y)
+            floor=max(base+(.76 if on_fence(self.x,self.y) else 0),perch_top(self.x,self.y))
+            roof=roof_at(self.x,self.y)
+            if roof<=feet+.24:floor=max(floor,roof)
+            rider=None
+            for c in nearby_cars:
+                top=car_deck(c,self.x,self.y)
+                if floor<top<=feet+.24:
+                    floor=top;rider=c
+            if self.v<=0 and feet<=floor+(.21 if self.grounded else 0):
+                feet=floor;self.v=0;self.grounded=True
+                self.ride=rider;self.drift=(0.,0.);self.grab_limit=-float('inf')
+            else:
+                self.grounded=False;self.ride=None
+            self.alt=max(0,feet-base)
         if self.fly:self.alt=clamp(self.alt+speed*(k('e')-k('q')),10,220)
-        else:
-            self.v-=13*dt;self.alt=max(0,self.alt+self.v*dt)
-            if self.v<0 and self.alt<.76 and on_fence(self.x,self.y):
-                self.alt=.76;self.v=0
-            if not self.alt:self.v=0
         x,y=self.x,self.y
         self.moving=hypot(x-oldx,y-oldy)>1e-7
         if self.moving and not self.fly:self.facing=math.atan2(x-oldx,oldy-y)
+        self.sprinting=self.moving and boost>0
+        if not self.fly:self.stamina.update(dt,boost if self.sprinting else 0,self.moving)
+        self.meter.draw(self.stamina,self.sprinting,self.fly)
+
         stream(x,y)
-        gardens_near(x,y)
         self.bankclock.update(x,y)
-        self.traffic.update(x,y,dt,self.fly)
+        self.check_traffic(dt);x,y=self.x,self.y
+        health=''
+        if self.danger:
+            health='  TRAFFIC   |   '+str(self.lives)+' / 9 lives  '
+            if self.gameover:health=self.status
+            elif self.immunity>0:health+=f'{self.status}   Safe {math.ceil(self.immunity)}s  '
+        if self.health.getText()!=health:self.health.setText(health)
         self.update_map(x,y)
-        for root,X,Y,u,v,heading,slope in road_labels:
-            if hypot(X-x,Y-y)>78:
-                root.hide();continue
+        visible=set()
+        for root,X,Y,u,v,heading,slope in (r for key in cells(x,y,78) for r in road_labels.get(key,())):
+            if hypot(X-x,Y-y)>78:continue
+            visible.add(root)
             root.show()
             sign=1 if (X-x)*u+(Y-y)*v>=0 else -1
             root.setHpr(heading+(180 if sign<0 else 0),-90+sign*slope,0)
+        for old in self.visible-visible:old.hide()
+        self.visible=visible
         self.camera.setPos(x,-y,land(x,y)+1.86+self.alt)
         self.kitty.update(self,dt)
         if self.catview and not self.fly:
-            self.camera.setPos(x,-y,land(x,y)+.69+self.alt)
+            self.camera.setPos(x,-y,floor_height(x,y)+.69+self.alt)
             self.kitty.body.hide()
         if not self.fly and not self.catview:
             # Orbit a point at shoulder height, keeping YK below the horizon.
             angle=math.radians(min(6,self.pitch)-11)
-            z=land(x,y)+.56+self.alt
+            z=floor_height(x,y)+.56+self.alt
             for step in range(1,21):
                 distance=step*.18
                 a=x-distance*cos(angle)*sin(self.yaw)
                 b=y+distance*cos(angle)*cos(self.yaw)
                 h=z-distance*sin(angle)
-                if blocked(a,b,.15) or h<land(a,b)+.28:break
+                roof=roof_at(a,b)
+                if blocked(a,b,.15,skip_perches=True,above=roof<h and math.isfinite(roof)) or h<max(land(a,b)+.28,perch_top(a,b)+.09):break
+                if roof>=h and self.alt>2:break
                 self.camera.setPos(a,-b,h)
         self.sky.setPos(self.camera.getPos());self.clouds.setH(self.kitty.t*.36)
         self.camera.setHpr(-math.degrees(self.yaw),self.pitch,0)
-        self.dot.setPos(.00059*(x-self.origin[0]),0,-.00059*(y-self.origin[1]));self.dot.setR(math.degrees(self.yaw))
+        self.dot.setPos(.00059*(x-self.origin[0]),0,-.00059*(y-self.origin[1]));self.dot.setR(math.degrees(self.yaw if self.fly else self.facing))
         streets=sorted((dist(x,y,s),s[5]) for s in named(x,y))
         names=list(dict.fromkeys(n for d,n in streets if d<7)) or [streets[0][1]]
-        bearing=['N','NE','E','SE','S','SW','W','NW'][round(self.yaw*4/pi)%8]
+        bearing=['N','NE','E','SE','S','SW','W','NW'][round((self.yaw if self.fly else self.facing)*4/pi)%8]
         if self.note and hasattr(self,"arrival") and hypot(x-self.arrival[0],y-self.arrival[1])>42:self.note=""
-        self.hud.setText(' KNOXVILLE   /   '+' & '.join(names)+'  \n '+('Flight' if self.fly else ('YK view' if self.catview else 'Walk'))+'   '+bearing+f'   |   Blue tower {hypot(x+65,y-206):.0f} m  '+('\n '+self.note if self.note else ''))
+        hud=(' KNOXVILLE   /   '+' & '.join(names)+'  \n '+('Flight' if self.fly else ('YK view' if self.catview else 'Walk'))+'   '+bearing+f'   |   Blue tower {hypot(x+65,y-206):.0f} m  '+('\n '+self.note if self.note else ''))
+        if hud!=self.hud.getText():self.hud.setText(hud)
         shown=[]
         for X,Y,node in sorted(self.signs,key=lambda row:hypot(x-row[0],y-row[1])):
-            node.hide()
+            if not node.isHidden():node.hide()
             d=hypot(x-X,y-Y)
             if d<17 or d>(95 if self.fly else 52) or len(shown)>=6:continue
             point=self.camera.getRelativePoint(self.render,self.pt(X,-Y,land(X,Y)+10))
@@ -1510,7 +2035,95 @@ if __name__=='__main__':
         def shot(name):
             for _ in range(3):app.graphicsEngine.renderFrame()
             app.win.saveScreenshot(name+'.png')
-        shot('start')
+        # Board a moving vehicle, stay on through braking and a turn, then leap off.
+        app.reset();app.keys.clear()
+        app.traffic.toggle();app.traffic.toggle()
+        _,idx,stop=min((hypot(*route.at(d)),idx,d) for idx,route in enumerate(routes)
+                       for d,_ in route.stops if abs(cos(route.pose(d-12)[2]-route.pose(d+12)[2]))<.5)
+        route=routes[idx]
+        car=Driver(route,stop-23,'457183',6)
+        car.speed=6
+        app.traffic.cars.append(car)
+        app.x,app.y,app.yaw=route.pose(car.d+4.5)
+        app.traffic.last=(app.x,app.y)
+        app.danger=True;app.immunity=0
+        start_heading=car.t
+        app.jump()
+        for _ in range(52):app.advance(1/60)
+        assert app.ride is car and car.speed>0 and app.lives==9,(app.alt,car.speed,app.lives,app.x,app.y)
+        stopped=False
+        for _ in range(280):
+            app.advance(.04)
+            assert app.ride is car and app.lives==9
+            if car.speed<.1:stopped=True
+            if abs(cos(car.t-start_heading))<.4:break
+        assert stopped and abs(cos(car.t-start_heading))<.4
+        app.yaw=car.t+pi/2;app.pitch=-13;app.advance(0);shot('ride')
+        app.yaw=car.t;app.jump();app.keys={'w'}
+        for _ in range(38):app.advance(.04)
+        app.keys.clear()
+        assert app.ride is None and app.grounded and app.lives==9,(app.alt,app.lives)
+        print('Boarding, stop, turn and dismount passed')
+        app.danger=False;app.traffic.toggle();app.traffic.toggle();app.reset()
+        app.advance(0);shot('start')
+        app.traffic.toggle()
+        for hz in (20,60,144):
+            app.reset();app.x=1.7;app.y=45;app.yaw=pi/2
+            app.keys={'w'}
+            def run_for(seconds):
+                for _ in range(round(hz*seconds)):app.advance(1/hz)
+            run_for(.35);assert app.x<2.4 and app.alt==0
+            app.jump();run_for(.49);app.keys.clear();run_for(.65)
+            assert app.grounded and 1.28<app.alt<1.75,(hz,app.x,app.alt)
+            if hz==60:shot('rooftop')
+            roof=app.alt;app.jump();run_for(.25)
+            assert app.alt>roof+1 and not app.grounded
+            old=app.v;app.jump();assert app.v==old
+            run_for(1);assert app.grounded
+            app.keys={'s'};run_for(.38)
+            assert not app.grounded and app.alt>0
+            app.keys.clear();run_for(.65);assert app.grounded and app.alt==0
+        app.traffic.toggle();app.reset()
+        print('Parked car jump tests passed')
+        app.traffic.toggle()
+        _,bin_x,bin_y,_,_=next(row for rows in details.values() for row in rows if row[0]=='bin' and row[-1]==corner)
+        _,car_x,car_y,_,_=min((row for rows in details.values() for row in rows if row[0]=='car'),key=lambda row:hypot(row[1]-bin_x,row[2]-bin_y))
+        hz=60
+        app.x=bin_x+1.7;app.y=bin_y;app.yaw=-pi/2
+        app.jump();app.keys={'w'};run_for(.46);app.keys.clear();run_for(.75)
+        assert app.grounded and abs(app.alt-1)<.18,(app.x,app.y,app.alt)
+        app.yaw=math.atan2(car_x-app.x,app.y-car_y)
+        app.jump();app.keys={'w'};run_for(.97);app.keys.clear();run_for(.4)
+        assert app.grounded and app.alt>1.25,(app.x,app.y,app.alt)
+        app.yaw=-1.18;app.pitch=-14;app.advance(0);shot('driveway')
+        print('Home bin to roof passed')
+        app.yaw=-pi/2;app.keys={'w','space'};app.jump()
+        run_for(1.6);app.keys.clear();run_for(.65)
+        assert app.grounded and app.alt>3.3,(app.x,app.y,app.alt,app.v)
+        app.yaw=2.2;app.pitch=-19;app.advance(0);shot('roof')
+        print('Driveway to roof passed')
+        app.traffic.toggle();app.reset();app.advance(0)
+        app.x,app.y=25.1,-6.4
+        app.facing=app.yaw=0;app.pitch=-6;app.advance(0);shot('porch')
+        app.x,app.y=21,-3
+        app.facing=app.yaw=.49;app.pitch=-7;app.advance(0);shot('turf')
+        app.reset();app.advance(0)
+        app.traffic.toggle()  # Keep timed runs free of crossing traffic.
+        app.keys.add('shift');app.advance(.04);assert app.stamina.remaining==8
+        app.facing=app.yaw=pi;app.keys.add('w')
+        for _ in range(80):app.advance(.05)
+        assert abs(app.stamina.remaining-4)<1e-5
+        shot('sprint')
+        for _ in range(80):app.advance(.05)
+        assert app.stamina.tired and abs(app.y-71.04)<.001
+        before=app.y;app.advance(.05)
+        assert not app.sprinting and abs(app.y-before-.185)<.001
+        shot('rest')
+        app.keys.clear()
+        for _ in range(100):app.advance(.05)
+        assert app.stamina.remaining==8 and not app.stamina.tired
+        app.reset();app.advance(0)
+        app.traffic.toggle();app.advance(0)
         assert app.traffic.cars
         app.traffic.toggle();assert not app.traffic.cars
         app.traffic.toggle();app.advance(0);assert app.traffic.cars
@@ -1518,9 +2131,13 @@ if __name__=='__main__':
         for _ in range(80):
             app.orbit(2*pi/(80*.004),0);app.advance(.016)
             assert app.kitty.body.getH()==start and app.x==app.y==0
-        app.keys.add('d');app.advance(.05);app.keys.clear()
+        for angle in (0,pi/2,pi,3*pi/2):
+            app.yaw=angle
+            for key,offset in [('w',0),('a',-pi/2),('s',pi),('d',pi/2),('wd',pi/4)]:
+                app.x=app.y=0;app.keys.update(key);app.advance(.05);app.keys.clear()
+                assert hypot(app.x-.185*sin(angle+offset),app.y+.185*cos(angle+offset))<1e-6
+                assert cos(app.facing-angle-offset)>.99999 and app.yaw==angle
         heading=app.facing
-        assert abs(cos(heading-app.yaw))<1e-6
         for _ in range(90):app.advance(.05)
         assert app.facing==heading
         app.reset()
@@ -1528,7 +2145,7 @@ if __name__=='__main__':
         print(sum(len(v) for v in yards.values()),'garden features')
         app.x=-4;app.y=-5;app.yaw=-.8;app.pitch=-7;app.advance(.01);shot('yard')
         A,B,U,V,half=min((f for group in fences.values() for f in group),key=lambda f:hypot(f[0],f[1]))
-        app.x=A-U*2;app.y=B-V*2;app.yaw=math.atan2(U,-V);app.advance(.01);shot('fence')
+        app.x=A-U*2;app.y=B-V*2;app.facing=app.yaw=math.atan2(U,-V);app.advance(.01);shot('fence')
         app.keys.add('w')
         for _ in range(30):app.advance(.02)
         assert (app.x-A)*U+(app.y-B)*V<0
@@ -1546,7 +2163,8 @@ if __name__=='__main__':
         app.yaw=1.07;app.pitch=-4;app.advance(0);shot('home');app.pitch=0
         app.x=-3;app.y=40;app.yaw=2.34;app.pitch=-7;app.advance(.03);shot('hill')
         app.reset()
-        app.yaw=pi;app.keys.add('w')
+        app.facing=app.yaw=pi;app.keys.add('w')
+        app.traffic.toggle()
         for _ in range(800):app.advance(.05)
         assert abs(app.y-148)<.1
         for _ in range(390):app.advance(.05)
@@ -1556,17 +2174,36 @@ if __name__=='__main__':
             before=app.y;app.advance(.075)
             assert app.y>before,('Roche blocked',app.x,app.y)
             if 520<app.y<520.67:shot('walkgym')
-        app.yaw=pi/2
+        app.facing=app.yaw=pi/2
         while app.x<223:
             before=app.x;app.advance(.075)
             assert app.x>before,('Main blocked',app.x,app.y)
         print('Roche to square walk passed')
+        app.traffic.toggle()
         app.x=0;app.y=148
         app.keys.clear();app.yaw=pi+.84;app.pitch=13;app.advance(0);shot('south')
         app.toggle();app.paint();app.advance(.05);app.toggle();app.reset();app.jump();app.advance(.05);assert app.alt>0
         class Held:
             def isButtonDown(self,button):return button in self.down
         watcher=Held()
+        for x,y in [(5.35,5.35),(-5.5,5.55),(231,727)]:
+            assert blocked(x,y)
+        app.reset();app.x=5.35;app.y=3;app.yaw=pi;app.keys={'w','shift'}
+        for _ in range(10):app.advance(.08)
+        assert 4.7<app.y<5 and not hits_prop(app.x,app.y)
+        app.keys.clear()
+        assert corner in porches
+        x,y,t=next((x,y,t) for rows in yards.values() for kind,x,y,t,_ in rows
+                   if kind=='bed' and 26<x<29 and -11<y<-8)
+        app.x=x+1.2*cos(t);app.y=y+1.2*sin(t);app.yaw=t-pi/2;app.keys={'w'}
+        for _ in range(8):app.advance(.05)
+        assert (app.x-x)*cos(t)+(app.y-y)*sin(t)<-.2
+        t,r=porches[corner];x,y=homes[corner][:2]
+        app.x=x+(r+3)*cos(t);app.y=y+(r+3)*sin(t);app.yaw=t-pi/2
+        for _ in range(12):app.advance(.05)
+        assert abs(floor_height(app.x,app.y)-land(x,y)-.30)<.001
+        assert hits_prop(app.x-1.65*sin(t),app.y+1.65*cos(t))
+        app.keys.clear()
         for shift in ('shift','lshift','rshift'):
             for direction in 'wasd':
                 for first in (shift,direction):
@@ -1615,5 +2252,27 @@ if __name__=='__main__':
         app.bankclock.sample=(datetime.now(timezone.utc)-timedelta(hours=3),55)
         app.advance(.01);assert ':' in app.bankclock.text
         print('Routes',len(routes),'vehicles',len(app.traffic.cars))
+        app.reset();app.advance(.016)
+        assert not app.danger
+        car=app.traffic.cars[0]
+        car.x,car.y,car.t=0,3,pi/2
+        app.reset();app.yaw=app.facing=pi;app.keys.update(['w','shift'])
+        # Freeze traffic for a sprint into a stopped bumper.
+        update=app.traffic.update
+        app.traffic.update=lambda *args:None
+        for _ in range(12):app.advance(.08)
+        assert 0<app.y<=.301,app.y
+        app.x,app.y=1.15,3
+        app.yaw=pi/2;app.advance(.08);assert app.x>1.5
+        app.keys.clear();app.traffic.update=update
+        app.x,app.y=car.x,car.y;car.speed=5
+        app.check_traffic(.05);assert app.lives==9
+        app.traffic_mode();app.immunity=0;car.speed=0
+        app.check_traffic(.05);assert app.lives==9
+        car.speed=5;app.check_traffic(.05);assert app.lives==8
+        assert hypot(car.x-app.x,car.y-app.y)>=5
+        app.x,app.y=car.x,car.y;app.check_traffic(.05);assert app.lives==8
+        app.immunity=0;app.lives=1;app.check_traffic(.05);assert app.gameover
+        app.traffic_mode();assert app.lives==9 and not app.gameover
         print('Passed')
     else:app.run()
