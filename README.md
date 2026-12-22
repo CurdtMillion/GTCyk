@@ -16,4 +16,4 @@ pip install -r requirements.txt
 python Knoxville.py
 
 ## Developer
-Curdt Cecil
+Curdt Million
