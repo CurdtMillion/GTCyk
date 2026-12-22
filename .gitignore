@@ -23,3 +23,6 @@ Knoxville-YK.json
 # Operating system
 Thumbs.db
 .DS_Store
+
+# GitHub Modernization generated files
+.github/modernize/.runtime/

@@ -12,7 +12,7 @@ import sys, math, random, json, base64, zlib
 from math import sin, cos, pi, hypot
 from panda3d.core import (loadPrcFileData,Geom, GeomNode, GeomTriangles,
  GeomVertexData, GeomVertexFormat, GeomVertexWriter, Fog, TextNode, ClockObject,
- WindowProperties, LineSegs)
+ WindowProperties, LineSegs, NodePath)
 from direct.showbase.ShowBase import ShowBase
 from direct.gui.OnscreenText import OnscreenText
 
@@ -43,6 +43,7 @@ def land(x,y):
     a=clamp((x+3520)/16,0,498.99);b=clamp((y+2560)/16,0,498.99)
     i=int(a)+500*int(b);a%=1;b%=1
     return (dem[i]*(1-a)+dem[i+1]*a)*(1-b)+(dem[i+500]*(1-a)+dem[i+501]*a)*b
+scene_root: NodePath
 lighting=0
 class Mesh:
     def __init__(self):
@@ -67,7 +68,7 @@ class Mesh:
     def finish(self):
         g=Geom(self.data);g.addPrimitive(self.tri)
         n=GeomNode('district');n.addGeom(g)
-        p=render.attachNewNode(n);p.setTwoSided(True)
+        p=scene_root.attachNewNode(n);p.setTwoSided(True)
         if self.glow:
             lights=Mesh()
             for c,points in self.glow:lights.face('ffe8a7' if c in ('fff4ad','fff4d6') else 'e7b572',*points)
@@ -187,7 +188,145 @@ for i in set(rows)|set(shops):
     for slot in range(N):fronts[i].append(((slot+.5)*width-W/2,width,filled.get(slot,'')))
 def sign_at(x,y,z,heading,name,width,height,color='fff9e8'):
     if name:mesh.signs.append((x,y,z,heading,name,width,height,color))
+# The eastern three bays of the south side of the square share one bank facade.
+BANK='Marion County Bank'
+BANK_ID=1616
+bx,by,_,_,_,_=homes[BANK_ID]
+ba,bw,bd=axes(BANK_ID)
+unit=bw/10
+bankwidth=3*unit
+fronts[BANK_ID]=[(u,L,n) for u,L,n in fronts[BANK_ID] if u>-bw/2+bankwidth]
+def bankpoint(u,v,h):
+    # u measures from the east corner towards the theater, v points north.
+    a=u-bw/2;b=v+bd/2
+    return (bx+a*cos(ba)+b*sin(ba),by-a*sin(ba)+b*cos(ba),land(bx,by)+h)
+for key in list(anchors):
+    if key[2]==BANK:anchors[key]=(*bankpoint(bankwidth/2,.45,0)[:2],ba)
+def bank():
+    brick='a04f42';trim='6a342d';frame='392c32';glass='52616b'
+    def part(u,v,h,w,d,H,c):box(*bankpoint(u,v,h),w,d,H,c,-ba)
+    part(bankwidth/2,-bd/2,-3,bankwidth,bd,15.7,brick)
+    for side,length in [(0,bankwidth),(1,bd)]:
+        def pt(u,v,h):return bankpoint(-v,-u,h) if side else bankpoint(u,v,h)
+        def bar(u,v,h,w,d,H,c):box(*pt(u,v,h),w,d,H,c,-ba-side*pi/2)
+        def arc(u,v,h,r,col):
+            for j in range(20):
+                a=j*pi/20;b=(j+1)*pi/20
+                mesh.face(col,pt(u,v,h),pt(u+r*cos(a),v,h+r*sin(a)),pt(u+r*cos(b),v,h+r*sin(b)))
+        for j in range(1,84):
+            bar(length/2,.008,j*.15,length,.015,.011,'b96c5b')
+        for j in range(int(length/3.25)):
+            pitch=length/int(length/3.25);u=(j+.5)*pitch
+            for r,v,c in [(1.43,.05,trim),(1.28,.105,'c57256'),(1.19,.16,frame),(1.08,.21,'344650')]:
+                bar(u,v,0,2*r,.06,2.33,c);arc(u,v+.032,2.32,r,c)
+            bar(u,.28,2.28,2.33,.09,.12,frame)
+            bar(u,.28,.12,.09,.09,3.24,frame)
+            if j==3 and not side:
+                for s in (-1,1):
+                    bar(u+s*.14,.34,.79,.045,.12,.6,'eac891')
+            else:bar(u,.31,0,2.43,.35,.51,'8f473e')
+            for s in (-1,1):
+                a=u+s*.62
+                bar(a,.06,4.9,.91,.16,2.45,frame)
+                bar(a,.16,5,.69,.08,2.23,glass)
+                bar(a,.23,6.36,.75,.06,.09,frame)
+            bar(u,.09,9,2.27,.2,1.89,frame)
+            for k in (-1,0,1):
+                bar(u+.69*k,.205,9.1,.60,.07,1.69,'86929b')
+            bar(u,.26,9.87,2.11,.06,.09,frame)
+            bar(u,.16,8.91,2.43,.39,.12,trim)
+        for height,width,color in [(4.24,.26,trim),(4.43,.18,'bc705a'),(11.86,.15,trim),(12.21,.45,trim),(12.62,.54,'c09074')]:
+            bar(length/2,.09,height,length+.36,width,.18,color)
+    part(bankwidth/2,-bd/2,12.8,bankwidth,bd,.15,'594a48')
+    # Suspended two-sided street clock with an arched cream name panel.
+    for h in (4.9,8.35):part(-1.16,-.17,h,2.8,.27,.14,'303039')
+    part(-1.28,0,4.68,2.97,.43,2.98,'35343d')
+    for j in range(24):
+        a=j*pi/24;b=(j+1)*pi/24
+        for v in (-.21,.21):
+            mesh.face('35343d',bankpoint(-1.28,v,7.6),bankpoint(-1.28+1.48*cos(a),v,7.6+1.28*sin(a)),bankpoint(-1.28+1.48*cos(b),v,7.6+1.28*sin(b)))
+    for side in (-1,1):
+        heading=ba if side==1 else ba+pi
+        part(-1.28,side*.24,6.08,2.55,.08,1.54,'ffedbf')
+        for j in range(20):
+            a=j*pi/20;b=(j+1)*pi/20
+            mesh.face('ffedbf',bankpoint(-1.28,side*.28,7.59),bankpoint(-1.28+1.275*cos(a),side*.28,7.59+.98*sin(a)),bankpoint(-1.28+1.275*cos(b),side*.28,7.59+.98*sin(b)))
+        for j,n in enumerate(('MARION','COUNTY','BANK')):
+            sign_at(*bankpoint(-1.28,side*.305,7.64-.54*j),heading,n,2.25,.54,'3c3030')
+        part(-1.28,side*.245,4.94,2.65,.09,1.05,'17151d')
+    sign_at(*bankpoint(7,.34,3.83),ba,BANK,7,.44)
+    sign_at(*bankpoint(-.36,-5,3.83),ba+pi/2,BANK,7,.44)
+
+import time,threading,urllib.request
+from datetime import datetime,timezone,timedelta
+try:
+    from zoneinfo import ZoneInfo
+    CENTRAL=ZoneInfo('America/Chicago')
+except (ImportError,KeyError):
+    CENTRAL=None
+
+def local_clock(now):
+    if CENTRAL:return now.astimezone(CENTRAL)
+    # Windows installations without IANA tzdata. Current US DST rules.
+    def sunday(month,day,hour):
+        base=datetime(now.year,month,day,hour,tzinfo=timezone.utc)
+        return base+timedelta(days=(6-base.weekday())%7)
+    summer=sunday(3,8,8)<=now<sunday(11,1,7)
+    return now.astimezone(timezone(timedelta(hours=-5 if summer else -6)))
+
+def read_temperature(payload):
+    p=payload['properties'];temp=p['temperature']
+    value=temp['value']
+    if temp['unitCode']!='wmoUnit:degC' or not isinstance(value,(float,int)) or not -70<value<65:
+        raise ValueError('No temperature')
+    if temp.get('qualityControl') in ('X','Q'):raise ValueError('Bad observation')
+    stamp=datetime.fromisoformat(p['timestamp'].replace('Z','+00:00'))
+    if stamp.tzinfo is None:raise ValueError('No time zone')
+    return stamp,round(value*1.8+32)
+
+class StreetClock:
+    def __init__(self):
+        self.next_request=0;self.sample=None;self.text='';self.faces=[]
+        self.origin=time.monotonic()
+        for side in (-1,1):
+            label=TextNode('Time and temperature')
+            label.setAlign(TextNode.ACenter);label.setTextColor(1,.54,.11,1)
+            node=scene_root.attachNewNode(label);node.setColorScaleOff(2);node.setFogOff()
+            node.setPos(*self.position(side));node.setH(math.degrees(ba)+(180 if side<0 else 0))
+            self.faces.append((label,node))
+    def position(self,side):
+        a,b,z=bankpoint(-1.28,side*.323,5.18)
+        return a,-b,z
+    def refresh(self):
+        try:
+            req=urllib.request.Request('https://api.weather.gov/stations/KOXV/observations/latest',
+                headers={'User-Agent':'GTCyk/1.0 (github.com/CurdtMillion/GTCyk)','Accept':'application/geo+json'})
+            with urllib.request.urlopen(req,timeout=5) as f:
+                self.sample=read_temperature(json.load(f))
+        except (OSError,ValueError,TypeError,KeyError):
+            pass
+    def update(self,x,y):
+        visible=hypot(x-bx,y-by)<230
+        for _,node in self.faces:
+            if visible:node.show()
+            else:node.hide()
+        if not visible:return
+        tick=time.monotonic()
+        if not check and tick>=self.next_request:
+            self.next_request=tick+600
+            threading.Thread(target=self.refresh,daemon=True).start()
+        now=datetime.now(timezone.utc);local=local_clock(now)
+        msg=f'{local.hour%12 or 12}:{local.minute:02}'
+        sample=self.sample
+        if sample and -60<=(now-sample[0]).total_seconds()<7200 and int((tick-self.origin)/5)%2:
+            msg=f'{sample[1]}°F'
+        if msg!=self.text:
+            self.text=msg
+            for label,node in self.faces:
+                label.setText(msg);node.setScale(min(.84,2.42/label.getWidth()))
+
 def store(i):
+    if i==BANK_ID:bank()
     x,y,w,d,t,_=homes[i];z=land(x,y)
     angle,W,D=axes(i);C=cos(angle);S=sin(angle)
     historic=105<x<380 and 645<y<855
@@ -336,6 +475,7 @@ for a,b,c,e,w,name in segments:
 details=defaultdict(list)
 lamps=defaultdict(list)
 def lamp(x,y):
+    if 280<x<282 and 818<y<821:x-=12
     if blocked(x,y,.22):return
     details[cell(x,y)].append(('lamp',x,y))
     for k in cells(x,y,10):lamps[k].append((x,y))
@@ -510,13 +650,107 @@ def pavement():
             if any(other and other!=name and dist(X,Y,seg)<7 for seg in local(X,Y) for other in [seg[5]]):continue
             label=TextNode(name);label.setText(title);label.setAlign(TextNode.ACenter)
             label.setTextColor(1,.98,.83,1)
-            root=render.attachNewNode('street')
+            root=scene_root.attachNewNode('street')
             root.setPos(X,-Y,land(X,Y)+.38)
             node=root.attachNewNode(label)
             node.setScale(min(1.1,6.35/label.getWidth()),1,3.4)
             node.setZ(-1.12)
             slope=math.degrees(math.atan2(land(X+u,Y+v)-land(X-u,Y-v),2))
             road_labels.append((root,X,Y,u,v,math.degrees(math.atan2(-u,-v)),slope))
+# Close-range scenery is streamed separately, so moving across town does
+# not require generating every flower bed or fence in the city.
+yards=defaultdict(list)
+fences=defaultdict(list)
+def garden_cell(x,y):return math.floor(x/48),math.floor(y/48)
+
+def plan_yards():
+    for i,(x,y,w,d,t,_) in enumerate(homes):
+        if i in fronts or i in commercial or not 66<w*d<275:continue
+        if 105<x<380 and 640<y<860 or -130<x<0 and 90<y<225:continue
+        roads=nearby.get(cell(x,y),())
+        closest=min((s for s in roads if s[5] and s[4]==4.1),key=lambda s:dist(x,y,s),default=None)
+        if not closest or dist(x,y,closest)>30:continue
+        a,b,c,e=closest[:4];u,v=c-a,e-b
+        k=clamp(((x-a)*u+(y-b)*v)/(u*u+v*v),0,1)
+        dx,dy=a+k*u-x,b+k*v-y
+        turn=round((math.atan2(dy,dx)-t)/(pi/2))
+        angle=t+turn*pi/2
+        depth,width=(d,w) if turn%2 else (w,d)
+        U,V=cos(angle),sin(angle)
+        key=garden_cell(x,y)
+        if hypot(dx,dy)>depth/2+8.8:
+            for side in (-1,1):
+                X=x+U*(depth/2+.85)-side*V*(width*.31)
+                Y=y+V*(depth/2+.85)+side*U*(width*.31)
+                if not blocked(X,Y,.35):
+                    yards[key].append(('bed',X,Y,angle,i+side))
+        if i%3==0:continue
+        # A split fence leaves a walk-through opening to the backyard.
+        X=x-U*(depth/2+4.5);Y=y-V*(depth/2+4.5)
+        length=clamp(width*.42,2.6,5.6)
+        for side in (-1,1):
+            A=X-side*V*(length/2+1.1);B=Y+side*U*(length/2+1.1)
+            if any(blocked(A-V*f,B+U*f,.65) for f in (-length/2,0,length/2)):continue
+            if any(dist(A,B,s)<s[4]+length/2+3.8 for s in roads):continue
+            fence=(A,B,U,V,length/2)
+            for tile in cells(A,B,length/2+1):fences[tile].append(fence)
+            yards[key].append(('fence',A,B,angle,length))
+plan_yards()
+
+def on_fence(x,y):
+    return any(abs((x-a)*u+(y-b)*v)<.25 and abs((y-b)*u-(x-a)*v)<half+.17
+               for a,b,u,v,half in fences.get(cell(x,y),()))
+
+def garden(key):
+    global mesh
+    mesh=Mesh()
+    for kind,x,y,angle,value in yards[key]:
+        U,V=cos(angle),sin(angle)
+        def spot(u,v):
+            a=x+u*U-v*V;b=y+u*V+v*U
+            return a,b,land(a,b)
+        if kind=='fence':
+            color='e6dbc0' if int(x+y)%2 else 'a77854'
+            count=math.ceil(value/.24)
+            for j in range(count+1):
+                a,b,h=spot(0,value*(j/count-.5))
+                post=j in (0,count)
+                box(a,b,h-.08,.14 if post else .064,.14,.94 if post else .82,color,angle)
+                if not post:mesh.face(color,(a+.07*V,b-.07*U,h+.74),(a-.07*V,b+.07*U,h+.74),(a,b,h+.84))
+            for level in (.21,.57):
+                for j in (-1,1):
+                    a,b,h=spot(-.045,j*value*.25)
+                    box(a,b,h+level,.07,value/2,.078,color,angle)
+        else:
+            rng=random.Random(value)
+            bloom=rng.choice(['ffb332','fc7358','ff85a5','b59bea','fff5cc'])
+            for j in range(4):
+                a,b,h=spot(0,j*.62-.93)
+                round_shape(a,b,[(h-.12,.29),(h+.22,.48),(h+.56,.33),(h+.69,0)],rng.choice(['40713a','598b40','37684b']),6)
+            for j in range(20):
+                a,b,h=spot(rng.uniform(.36,.74),rng.uniform(-1.28,1.28))
+                height=rng.uniform(.21,.45)
+                mesh.face('41703b',(a-.03,b,h),(a+.03,b+.03,h),(a,b,h+height))
+                round_shape(a,b,[(h+height-.06,.018),(h+height,.101),(h+height+.054,.026)],bloom,5)
+            for j in range(28):
+                a,b,h=spot(rng.uniform(.67,1.08),rng.uniform(-1.48,1.48))
+                for k in (-1,1):
+                    mesh.face('689845',(a-.04,b,h-.03),(a+.04,b+.04,h-.03),(a+.08*k,b+.04,h+rng.uniform(.09,.23)))
+    return mesh.finish()
+
+garden_nodes={}
+def gardens_near(x,y):
+    a,b=garden_cell(x,y)
+    for key in list(garden_nodes):
+        if max(abs(a-key[0]),abs(b-key[1]))>3:garden_nodes.pop(key).removeNode()
+    for distance in range(2):
+        for i in range(a-distance,a+distance+1):
+            for j in range(b-distance,b+distance+1):
+                key=i,j
+                if key in yards and key not in garden_nodes:
+                    garden_nodes[key]=garden(key)
+
+
 def grounds(key):
     global mesh
     mesh=Mesh()
@@ -642,7 +876,7 @@ def landscape():
                 if ch==' ':continue
                 angle=.68+side*2*pi/3-(j-(len(line)-1)/2)*.151
                 letter=TextNode('tank');letter.setText(ch);letter.setAlign(TextNode.ACenter)
-                n=render.attachNewNode(letter)
+                n=scene_root.attachNewNode(letter)
                 n.setPos(x+11.78*sin(angle),-y+11.78*cos(angle),z+height)
                 n.setH(180-math.degrees(angle));n.setScale(2.2,1,3)
     box(x,y,z+48.6,.17,.17,3,'647889')
@@ -650,7 +884,7 @@ def landscape():
     round_shape(x,y,[(z-2,11),(z+5,11),(z+6,0)],'c7c5bc',32)
     box(-9,165,land(-9,165)-.3,.24,4,2.6,'285976')
     label=TextNode('sign');label.setText('KNOXVILLE\nWATER WORKS');label.setAlign(TextNode.ACenter)
-    node=render.attachNewNode(label);node.setPos(-8.85,-165,land(-9,165)+1.35);node.setH(90);node.setScale(.44)
+    node=scene_root.attachNewNode(label);node.setPos(-8.85,-165,land(-9,165)+1.35);node.setH(90);node.setScale(.44)
     mesh.finish();mesh=Mesh()
 def sky(mode):
     global mesh
@@ -692,7 +926,8 @@ def sky(mode):
 
 class Kitty:
     def __init__(self):
-        self.body=render.attachNewNode('Yellow Kitty')
+        self.body=scene_root.attachNewNode('Yellow Kitty')
+        self.stride=0;self.eyes=[];self.tailballs=[]
         self.legs=[];self.t=0;self.x=self.y=0
         self.head=self.body.attachNewNode('head');self.head.setPos(0,.25,.46)
         self.tail=self.body.attachNewNode('tail');self.tail.setPos(0,-.28,.29)
@@ -703,7 +938,10 @@ class Kitty:
             p=mesh.finish();p.reparentTo(parent);p.setScale(w,d,h);p.setPos(x,y,z)
             return p
         gold='ffb633';cream='fff1cd'
-        ball(self.body,0,0,.30,.19,.34,.18,gold)
+        self.torso=ball(self.body,0,0,.30,.19,.34,.18,gold)
+        self.shadow=ball(scene_root,0,0,0,.22,.38,.008,'1c2123')
+        self.shadow.setTransparency(True);self.shadow.setDepthWrite(False)
+        self.shadow.setAlphaScale(.34)
         ball(self.head,0,0,0,.235,.19,.208,gold)
         for s in (-1,1):
             global mesh
@@ -712,42 +950,72 @@ class Kitty:
             for q in [(a,b,c),(d,c,b),(a,c,d)]:mesh.face(gold,*q)
             mesh.face('f48680',(s*.105,.034,.143),(s*.19,.023,.124),(s*.194,.016,.255))
             p=mesh.finish();p.reparentTo(self.head)
-            ball(self.head,s*.094,.168,.018,.035,.022,.05,'282236')
-            ball(self.head,s*.102,.189,.036,.011,.008,.014,'ffffff')
+            eye=self.head.attachNewNode('eye');eye.setPos(s*.094,.168,.018)
+            self.eyes.append(eye)
+            ball(eye,0,0,0,.035,.022,.05,'282236')
+            ball(eye,s*.008,.021,.018,.011,.008,.014,'ffffff')
             ball(self.head,s*.046,.175,-.059,.06,.032,.051,cream)
             for k in (-1,1):
                 leg=self.body.attachNewNode('paw');leg.setPos(.098*s,.193*k,.24)
                 ball(leg,0,0,-.093,.065,.07,.136,gold)
                 ball(leg,0,.02,-.194,.07,.084,.052,cream)
-                self.legs.append((leg,s*k))
+                self.legs.append((leg,s,k))
         ball(self.head,0,.209,-.036,.029,.016,.019,'dc6974')
         for j in range(13):
-            ball(self.tail,0,-.036*j+.0019*j*j,.045*j,.049,.05,.061,cream if j>10 else ('dc761b' if j in (4,8) else gold))
+            self.tailballs.append(ball(self.tail,0,0,0,.049,.05,.061,cream if j>10 else ('dc761b' if j in (4,8) else gold)))
     def update(self,app,dt):
         self.t+=dt
+        distance=hypot(self.x-app.x,self.y-app.y)
         self.x,self.y=app.x,app.y
         if app.fly or app.catview:
-            self.body.hide()
+            self.body.hide();self.shadow.hide()
             return
-        self.body.show()
-        self.body.setPos(self.x,-self.y,land(self.x,self.y)+.16+app.alt)
+        self.body.show();self.shadow.show()
+        running=app.moving and 'shift' in app.keys
+        airborne=app.alt>0 and app.v!=0
+        self.stride+=min(distance,1.0)*(4.1 if running else 5.6)
+        phase=self.stride
+        z=land(self.x,self.y)
+        road=any(dist(self.x,self.y,s)<s[4] for s in nearby[cell(self.x,self.y)])
+        base=z+(.16 if road else .055)
+        self.shadow.setPos(self.x,-self.y,base-.006)
+        self.shadow.setH(-math.degrees(app.facing))
+        self.shadow.setAlphaScale(.34/(1+app.alt))
+        self.body.setPos(self.x,-self.y,base+app.alt)
         self.body.setH(-math.degrees(app.facing))
-        self.head.setH(0)
-        self.tail.setR(23*sin(self.t*2.6))
-        for leg,side in self.legs:
-            leg.setP(side*32*sin(self.t*(22 if 'shift' in app.keys else 14)) if app.moving else 0)
+        bounce=.008*sin(self.t*3) if not app.moving else .022*abs(sin(phase))
+        self.torso.setZ(.3+bounce)
+        self.head.setZ(.46+bounce*.74)
+        self.head.setP(clamp(app.v*2,-12,12) if airborne else 2*sin(self.t*2))
+        blink=min(1,.07+abs((self.t%4.25)-2.1)*12)
+        for eye in self.eyes:eye.setSz(blink)
+        a=b=c=0
+        for j,segment in enumerate(self.tailballs):
+            bend=(1.12 if running else .55)-j*.076+.12*sin(self.t*3-j*.21)
+            sway=.29*sin(self.t*2.6-j*.14)
+            segment.setPos(a,b,c)
+            a+=.051*sin(sway);b-=.051*sin(bend)*cos(sway);c+=.051*cos(bend)*cos(sway)
+        for leg,side,end in self.legs:
+            wave=phase+(pi if side<0 else 0)+(pi*.72 if end<0 else 0)
+            if running:wave=phase+(pi if end<0 else 0)+side*.4
+            lift=max(0,sin(wave)) if app.moving else 0
+            leg.setZ(.24+.052*lift)
+            leg.setP(-end*40 if airborne else (40 if running else 26)*cos(wave) if app.moving else 0)
 
 class Walk(ShowBase):
     def __init__(self):
         super().__init__()
+        global scene_root
+        scene_root=self.render
         self.disableMouse()
+        self.bankclock=StreetClock()
         self.setBackgroundColor(.71,.86,.97,1)
         self.camLens.setFov(84);self.camLens.setNearFar(.09,900)
         fog=Fog('haze');fog.setColor(.71,.86,.97);fog.setExpDensity(.0032);self.render.setFog(fog)
         landscape()
         self.haze=fog;self.mode=0;self.sky,self.clouds=sky(0);self.kitty=Kitty();self.catview=False
         self.hud=OnscreenText(parent=self.a2dTopLeft,pos=(.05,-.09),scale=.051,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87),mayChange=True)
-        self.help=OnscreenText(parent=self.a2dBottomLeft,text=' WASD walk    Shift run    Space jump    Mouse orbit    Tab cursor    L lighting   B directory   1 track   2 square   3 gym    F fly    E/Q height    R reset    Y kitty cam    C paint    Esc exit ',pos=(.04,.055),scale=.029,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87))
+        self.help=OnscreenText(parent=self.a2dBottomLeft,text=' WASD walk    Shift run    Space jump    Mouse orbit    Tab cursor    L lighting   B directory   1 track   2 square   3 gym   4 bank    F fly    E/Q height    R reset    Y kitty cam    C paint    Esc exit ',pos=(.04,.055),scale=.029,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87))
         self.keys=set();self.last=None
         from panda3d.core import KeyboardButton
         self.buttons={c:KeyboardButton.asciiKey(c) for c in 'wasdeq'}
@@ -782,6 +1050,7 @@ class Walk(ShowBase):
         for key,step in [('arrow_down',1),('arrow_up',-1),('arrow_left',-10),('arrow_right',10)]:
             self.accept(key,self.select,[step])
         self.accept('enter',self.go)
+        self.accept('4',self.travel,[next(j for j,p in enumerate(self.stops) if p[2]==BANK)])
         self.accept('3',self.travel,[next(j for j,p in enumerate(self.stops) if p[2]=='Anytime Fitness')]);self.accept('1',self.travel,[1]);self.accept('2',self.travel,[2])
         self.accept('escape',self.close_or_exit)
         self.signs=[]
@@ -800,7 +1069,7 @@ class Walk(ShowBase):
         self.sky.removeNode()
         self.sky,self.clouds=sky(self.mode)
         self.haze.setColor(*[(.71,.86,.97),(.96,.61,.48),(.13,.18,.31)][self.mode])
-        render.setColorScale(*[(1,1,1),(.94,.70,.61),(.29,.37,.60)][self.mode],1)
+        self.render.setColorScale(*[(1,1,1),(.94,.70,.61),(.29,.37,.60)][self.mode],1)
         self.kitty.body.setColorScaleOff(1)
         for key in list(loaded):
             loaded.pop(key).removeNode()
@@ -833,6 +1102,8 @@ class Walk(ShowBase):
         a,b,n,_=self.stops[index]
         self.directory=False;self.panel.hide();self.reset()
         if index==0:return
+        if n==BANK:
+            self.x,self.y=279,810;self.yaw=pi+.25;self.pitch=12;self.facing=self.yaw;return
         if index==2:
             self.x,self.y,self.yaw,self.pitch=242,710,pi,20;self.facing=self.yaw;return
         if (a,b,n) in anchors:
@@ -897,7 +1168,7 @@ class Walk(ShowBase):
             except OSError:
                 self.note+='   Session only'
     def jump(self):
-        if not self.fly and self.alt==0:self.v=5.4
+        if not self.fly and (self.alt==0 or self.alt==.76 and self.v==0):self.v=5.4
     def toggle(self):
         if self.fly and blocked(self.x,self.y):
             self.note='Move clear of buildings and trees to land';return
@@ -944,16 +1215,25 @@ class Walk(ShowBase):
         dx=speed*(u*cos(self.yaw)+v*sin(self.yaw))
         dy=speed*(u*sin(self.yaw)-v*cos(self.yaw))
         x=clamp(self.x+dx,-3100,3900);y=clamp(self.y+dy,-1800,4200)
-        if self.fly or not blocked(x,self.y):self.x=x
-        if self.fly or not blocked(self.x,y):self.y=y
+        def clear(a,b):
+            return not blocked(a,b) and (self.alt>=.76 or not on_fence(a,b) or on_fence(self.x,self.y))
+        steps=max(1,math.ceil(max(abs(dx),abs(dy))/.17))
+        for j in range(steps):
+            X=self.x+(x-oldx)/steps;Y=self.y+(y-oldy)/steps
+            if self.fly or clear(X,self.y):self.x=X
+            if self.fly or clear(self.x,Y):self.y=Y
         if self.fly:self.alt=clamp(self.alt+speed*(k('e')-k('q')),10,220)
         else:
             self.v-=13*dt;self.alt=max(0,self.alt+self.v*dt)
+            if self.v<0 and self.alt<.76 and on_fence(self.x,self.y):
+                self.alt=.76;self.v=0
             if not self.alt:self.v=0
         x,y=self.x,self.y
         self.moving=hypot(x-oldx,y-oldy)>1e-7
         if self.moving and not self.fly:self.facing=math.atan2(x-oldx,oldy-y)
         stream(x,y)
+        gardens_near(x,y)
+        self.bankclock.update(x,y)
         self.update_map(x,y)
         for root,X,Y,u,v,heading,slope in road_labels:
             if hypot(X-x,Y-y)>78:
@@ -990,7 +1270,7 @@ class Walk(ShowBase):
             node.hide()
             d=hypot(x-X,y-Y)
             if d<17 or d>(95 if self.fly else 52) or len(shown)>=6:continue
-            point=self.camera.getRelativePoint(render,self.pt(X,-Y,land(X,Y)+10))
+            point=self.camera.getRelativePoint(self.render,self.pt(X,-Y,land(X,Y)+10))
             if point.y<2:continue
             self.camLens.project(point,self.screen)
             ratio=self.getAspectRatio()
@@ -1030,6 +1310,22 @@ if __name__=='__main__':
         for _ in range(90):app.advance(.05)
         assert app.facing==heading
         app.reset()
+        assert fences and yards
+        print(sum(len(v) for v in yards.values()),'garden features')
+        app.x=-4;app.y=-5;app.yaw=-.8;app.pitch=-7;app.advance(.01);shot('yard')
+        A,B,U,V,half=min((f for group in fences.values() for f in group),key=lambda f:hypot(f[0],f[1]))
+        app.x=A-U*2;app.y=B-V*2;app.yaw=math.atan2(U,-V);app.advance(.01);shot('fence')
+        app.keys.add('w')
+        for _ in range(30):app.advance(.02)
+        assert (app.x-A)*U+(app.y-B)*V<0
+        app.keys.add('shift')
+        for _ in range(4):app.advance(.08)
+        assert (app.x-A)*U+(app.y-B)*V<0
+        app.keys.discard('shift')
+        app.jump()
+        for _ in range(15):app.advance(.02)
+        assert (app.x-A)*U+(app.y-B)*V>0
+        app.keys.clear();app.reset()
         app.x=398;app.y=-395;app.fly=True;app.alt=100;app.advance(.05);shot('edge');app.reset()
         app.yaw=-.78;app.pitch=1;app.advance(0);shot('corner')
         app.cat_cam();app.advance(.05);shot('yk');app.cat_cam()
@@ -1095,5 +1391,12 @@ if __name__=='__main__':
         app.advance(.01);shot('gymnight')
         app.reset();app.advance(0);shot('darkhome')
         app.light();app.advance(0);assert app.mode==0
+        app.travel(next(i for i,p in enumerate(app.stops) if p[2]==BANK))
+        app.bankclock.origin=time.monotonic();app.advance(.01);shot('bank')
+        app.bankclock.sample=(datetime.now(timezone.utc),55)
+        app.bankclock.origin=time.monotonic()-5.1
+        app.advance(.01);assert app.bankclock.text=='55°F';shot('temp')
+        app.bankclock.sample=(datetime.now(timezone.utc)-timedelta(hours=3),55)
+        app.advance(.01);assert ':' in app.bankclock.text
         print('Passed')
     else:app.run()
