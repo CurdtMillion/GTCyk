@@ -187,7 +187,145 @@ for i in set(rows)|set(shops):
     for slot in range(N):fronts[i].append(((slot+.5)*width-W/2,width,filled.get(slot,'')))
 def sign_at(x,y,z,heading,name,width,height,color='fff9e8'):
     if name:mesh.signs.append((x,y,z,heading,name,width,height,color))
+# The eastern three bays of the south side of the square share one bank facade.
+BANK='Marion County Bank'
+BANK_ID=1616
+bx,by,_,_,_,_=homes[BANK_ID]
+ba,bw,bd=axes(BANK_ID)
+unit=bw/10
+bankwidth=3*unit
+fronts[BANK_ID]=[(u,L,n) for u,L,n in fronts[BANK_ID] if u>-bw/2+bankwidth]
+def bankpoint(u,v,h):
+    # u measures from the east corner towards the theater, v points north.
+    a=u-bw/2;b=v+bd/2
+    return (bx+a*cos(ba)+b*sin(ba),by-a*sin(ba)+b*cos(ba),land(bx,by)+h)
+for key in list(anchors):
+    if key[2]==BANK:anchors[key]=(*bankpoint(bankwidth/2,.45,0)[:2],ba)
+def bank():
+    brick='a04f42';trim='6a342d';frame='392c32';glass='52616b'
+    def part(u,v,h,w,d,H,c):box(*bankpoint(u,v,h),w,d,H,c,-ba)
+    part(bankwidth/2,-bd/2,-3,bankwidth,bd,15.7,brick)
+    for side,length in [(0,bankwidth),(1,bd)]:
+        def pt(u,v,h):return bankpoint(-v,-u,h) if side else bankpoint(u,v,h)
+        def bar(u,v,h,w,d,H,c):box(*pt(u,v,h),w,d,H,c,-ba-side*pi/2)
+        def arc(u,v,h,r,col):
+            for j in range(20):
+                a=j*pi/20;b=(j+1)*pi/20
+                mesh.face(col,pt(u,v,h),pt(u+r*cos(a),v,h+r*sin(a)),pt(u+r*cos(b),v,h+r*sin(b)))
+        for j in range(1,84):
+            bar(length/2,.008,j*.15,length,.015,.011,'b96c5b')
+        for j in range(int(length/3.25)):
+            pitch=length/int(length/3.25);u=(j+.5)*pitch
+            for r,v,c in [(1.43,.05,trim),(1.28,.105,'c57256'),(1.19,.16,frame),(1.08,.21,'344650')]:
+                bar(u,v,0,2*r,.06,2.33,c);arc(u,v+.032,2.32,r,c)
+            bar(u,.28,2.28,2.33,.09,.12,frame)
+            bar(u,.28,.12,.09,.09,3.24,frame)
+            if j==3 and not side:
+                for s in (-1,1):
+                    bar(u+s*.14,.34,.79,.045,.12,.6,'eac891')
+            else:bar(u,.31,0,2.43,.35,.51,'8f473e')
+            for s in (-1,1):
+                a=u+s*.62
+                bar(a,.06,4.9,.91,.16,2.45,frame)
+                bar(a,.16,5,.69,.08,2.23,glass)
+                bar(a,.23,6.36,.75,.06,.09,frame)
+            bar(u,.09,9,2.27,.2,1.89,frame)
+            for k in (-1,0,1):
+                bar(u+.69*k,.205,9.1,.60,.07,1.69,'86929b')
+            bar(u,.26,9.87,2.11,.06,.09,frame)
+            bar(u,.16,8.91,2.43,.39,.12,trim)
+        for height,width,color in [(4.24,.26,trim),(4.43,.18,'bc705a'),(11.86,.15,trim),(12.21,.45,trim),(12.62,.54,'c09074')]:
+            bar(length/2,.09,height,length+.36,width,.18,color)
+    part(bankwidth/2,-bd/2,12.8,bankwidth,bd,.15,'594a48')
+    # Suspended two-sided street clock with an arched cream name panel.
+    for h in (4.9,8.35):part(-1.16,-.17,h,2.8,.27,.14,'303039')
+    part(-1.28,0,4.68,2.97,.43,2.98,'35343d')
+    for j in range(24):
+        a=j*pi/24;b=(j+1)*pi/24
+        for v in (-.21,.21):
+            mesh.face('35343d',bankpoint(-1.28,v,7.6),bankpoint(-1.28+1.48*cos(a),v,7.6+1.28*sin(a)),bankpoint(-1.28+1.48*cos(b),v,7.6+1.28*sin(b)))
+    for side in (-1,1):
+        heading=ba if side==1 else ba+pi
+        part(-1.28,side*.24,6.08,2.55,.08,1.54,'ffedbf')
+        for j in range(20):
+            a=j*pi/20;b=(j+1)*pi/20
+            mesh.face('ffedbf',bankpoint(-1.28,side*.28,7.59),bankpoint(-1.28+1.275*cos(a),side*.28,7.59+.98*sin(a)),bankpoint(-1.28+1.275*cos(b),side*.28,7.59+.98*sin(b)))
+        for j,n in enumerate(('MARION','COUNTY','BANK')):
+            sign_at(*bankpoint(-1.28,side*.305,7.64-.54*j),heading,n,2.25,.54,'3c3030')
+        part(-1.28,side*.245,4.94,2.65,.09,1.05,'17151d')
+    sign_at(*bankpoint(7,.34,3.83),ba,BANK,7,.44)
+    sign_at(*bankpoint(-.36,-5,3.83),ba+pi/2,BANK,7,.44)
+
+import time,threading,urllib.request
+from datetime import datetime,timezone,timedelta
+try:
+    from zoneinfo import ZoneInfo
+    CENTRAL=ZoneInfo('America/Chicago')
+except (ImportError,KeyError):
+    CENTRAL=None
+
+def local_clock(now):
+    if CENTRAL:return now.astimezone(CENTRAL)
+    # Windows installations without IANA tzdata. Current US DST rules.
+    def sunday(month,day,hour):
+        base=datetime(now.year,month,day,hour,tzinfo=timezone.utc)
+        return base+timedelta(days=(6-base.weekday())%7)
+    summer=sunday(3,8,8)<=now<sunday(11,1,7)
+    return now.astimezone(timezone(timedelta(hours=-5 if summer else -6)))
+
+def read_temperature(payload):
+    p=payload['properties'];temp=p['temperature']
+    value=temp['value']
+    if temp['unitCode']!='wmoUnit:degC' or not isinstance(value,(float,int)) or not -70<value<65:
+        raise ValueError('No temperature')
+    if temp.get('qualityControl') in ('X','Q'):raise ValueError('Bad observation')
+    stamp=datetime.fromisoformat(p['timestamp'].replace('Z','+00:00'))
+    if stamp.tzinfo is None:raise ValueError('No time zone')
+    return stamp,round(value*1.8+32)
+
+class StreetClock:
+    def __init__(self):
+        self.next_request=0;self.sample=None;self.text='';self.faces=[]
+        self.origin=time.monotonic()
+        for side in (-1,1):
+            label=TextNode('Time and temperature')
+            label.setAlign(TextNode.ACenter);label.setTextColor(1,.54,.11,1)
+            node=render.attachNewNode(label);node.setColorScaleOff(2);node.setFogOff()
+            node.setPos(*self.position(side));node.setH(math.degrees(ba)+(180 if side<0 else 0))
+            self.faces.append((label,node))
+    def position(self,side):
+        a,b,z=bankpoint(-1.28,side*.323,5.18)
+        return a,-b,z
+    def refresh(self):
+        try:
+            req=urllib.request.Request('https://api.weather.gov/stations/KOXV/observations/latest',
+                headers={'User-Agent':'GTCyk/1.0 (github.com/CurdtMillion/GTCyk)','Accept':'application/geo+json'})
+            with urllib.request.urlopen(req,timeout=5) as f:
+                self.sample=read_temperature(json.load(f))
+        except (OSError,ValueError,TypeError,KeyError):
+            pass
+    def update(self,x,y):
+        visible=hypot(x-bx,y-by)<230
+        for _,node in self.faces:
+            if visible:node.show()
+            else:node.hide()
+        if not visible:return
+        tick=time.monotonic()
+        if not check and tick>=self.next_request:
+            self.next_request=tick+600
+            threading.Thread(target=self.refresh,daemon=True).start()
+        now=datetime.now(timezone.utc);local=local_clock(now)
+        msg=f'{local.hour%12 or 12}:{local.minute:02}'
+        sample=self.sample
+        if sample and -60<=(now-sample[0]).total_seconds()<7200 and int((tick-self.origin)/5)%2:
+            msg=f'{sample[1]}°F'
+        if msg!=self.text:
+            self.text=msg
+            for label,node in self.faces:
+                label.setText(msg);node.setScale(min(.84,2.42/label.getWidth()))
+
 def store(i):
+    if i==BANK_ID:bank()
     x,y,w,d,t,_=homes[i];z=land(x,y)
     angle,W,D=axes(i);C=cos(angle);S=sin(angle)
     historic=105<x<380 and 645<y<855
@@ -336,6 +474,7 @@ for a,b,c,e,w,name in segments:
 details=defaultdict(list)
 lamps=defaultdict(list)
 def lamp(x,y):
+    if 280<x<282 and 818<y<821:x-=12
     if blocked(x,y,.22):return
     details[cell(x,y)].append(('lamp',x,y))
     for k in cells(x,y,10):lamps[k].append((x,y))
@@ -741,13 +880,14 @@ class Walk(ShowBase):
     def __init__(self):
         super().__init__()
         self.disableMouse()
+        self.bankclock=StreetClock()
         self.setBackgroundColor(.71,.86,.97,1)
         self.camLens.setFov(84);self.camLens.setNearFar(.09,900)
         fog=Fog('haze');fog.setColor(.71,.86,.97);fog.setExpDensity(.0032);self.render.setFog(fog)
         landscape()
         self.haze=fog;self.mode=0;self.sky,self.clouds=sky(0);self.kitty=Kitty();self.catview=False
         self.hud=OnscreenText(parent=self.a2dTopLeft,pos=(.05,-.09),scale=.051,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87),mayChange=True)
-        self.help=OnscreenText(parent=self.a2dBottomLeft,text=' WASD walk    Shift run    Space jump    Mouse orbit    Tab cursor    L lighting   B directory   1 track   2 square   3 gym    F fly    E/Q height    R reset    Y kitty cam    C paint    Esc exit ',pos=(.04,.055),scale=.029,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87))
+        self.help=OnscreenText(parent=self.a2dBottomLeft,text=' WASD walk    Shift run    Space jump    Mouse orbit    Tab cursor    L lighting   B directory   1 track   2 square   3 gym   4 bank    F fly    E/Q height    R reset    Y kitty cam    C paint    Esc exit ',pos=(.04,.055),scale=.029,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87))
         self.keys=set();self.last=None
         from panda3d.core import KeyboardButton
         self.buttons={c:KeyboardButton.asciiKey(c) for c in 'wasdeq'}
@@ -782,6 +922,7 @@ class Walk(ShowBase):
         for key,step in [('arrow_down',1),('arrow_up',-1),('arrow_left',-10),('arrow_right',10)]:
             self.accept(key,self.select,[step])
         self.accept('enter',self.go)
+        self.accept('4',self.travel,[next(j for j,p in enumerate(self.stops) if p[2]==BANK)])
         self.accept('3',self.travel,[next(j for j,p in enumerate(self.stops) if p[2]=='Anytime Fitness')]);self.accept('1',self.travel,[1]);self.accept('2',self.travel,[2])
         self.accept('escape',self.close_or_exit)
         self.signs=[]
@@ -833,6 +974,8 @@ class Walk(ShowBase):
         a,b,n,_=self.stops[index]
         self.directory=False;self.panel.hide();self.reset()
         if index==0:return
+        if n==BANK:
+            self.x,self.y=279,810;self.yaw=pi+.25;self.pitch=12;self.facing=self.yaw;return
         if index==2:
             self.x,self.y,self.yaw,self.pitch=242,710,pi,20;self.facing=self.yaw;return
         if (a,b,n) in anchors:
@@ -954,6 +1097,7 @@ class Walk(ShowBase):
         self.moving=hypot(x-oldx,y-oldy)>1e-7
         if self.moving and not self.fly:self.facing=math.atan2(x-oldx,oldy-y)
         stream(x,y)
+        self.bankclock.update(x,y)
         self.update_map(x,y)
         for root,X,Y,u,v,heading,slope in road_labels:
             if hypot(X-x,Y-y)>78:
@@ -1095,5 +1239,12 @@ if __name__=='__main__':
         app.advance(.01);shot('gymnight')
         app.reset();app.advance(0);shot('darkhome')
         app.light();app.advance(0);assert app.mode==0
+        app.travel(next(i for i,p in enumerate(app.stops) if p[2]==BANK))
+        app.bankclock.origin=time.monotonic();app.advance(.01);shot('bank')
+        app.bankclock.sample=(datetime.now(timezone.utc),55)
+        app.bankclock.origin=time.monotonic()-5.1
+        app.advance(.01);assert app.bankclock.text=='55°F';shot('temp')
+        app.bankclock.sample=(datetime.now(timezone.utc)-timedelta(hours=3),55)
+        app.advance(.01);assert ':' in app.bankclock.text
         print('Passed')
     else:app.run()
