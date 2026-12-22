@@ -497,11 +497,20 @@ for x,y in [(7,44),(-4,134),(7,231),(-4,345),(7,455),(-4,560),(7,654),
     lamp(x,y)
 
 def park(x,y,angle,paint):
+    # Leave a clear travel lane next to cars parallel-parked by the curb.
+    if not (530<y<550 and x>10):
+        seg=min(named(x,y),key=lambda item:dist(x,y,item))
+        a,b,c,d=seg[:4];u,v=c-a,d-b;L=hypot(u,v);u/=L;v/=L
+        offset=(y-b)*u-(x-a)*v
+        if abs(offset)<5:
+            delta=math.copysign(3.22,offset)-offset
+            x-=delta*v;y+=delta*u
+            angle=math.atan2(v,u)+(pi if offset<0 else 0)
     if blocked(x,y,1.05):return
     details[cell(x,y)].append(('car',x,y,angle,paint))
     block(x,y,4.28,1.8,angle)
 for row in [(3.58,45,1.56,'bf4a38'),(-2.4,71,-1.58,'446981'),(4,155,1.56,'dfddd1'),
-            (4.3,263,1.56,'277568'),(-2.4,384,-1.58,'425884'),(4.3,485,1.57,'375975'),
+            (4.3,263,1.56,'277568'),(5.6,374,-1.58,'425884'),(4.3,485,1.57,'375975'),
             (14.5,541,1.57,'355670'),(32.5,541,1.57,'bd4936'),(35.5,541,1.57,'e8e3d2'),
             (150,707,0,'604744'),(119,713,pi,'b8c7d8'),(209,707.5,0,'31586c'),
             (268,713.7,pi,'bb4936'),(308,707,0,'d6dade'),(253,817,pi,'4a708a'),
@@ -540,7 +549,7 @@ def street_detail(kind,x,y,*args):
                         return a,b,max(land(a,b),(left+right)*.5+(right-left)*across/8.2)+.179
                     mesh.face('ebe6d3',stripe(5,-.19),stripe(5,.19),stripe(7.5,.19),stripe(7.5,-.19))
     elif kind=='car':
-        t,c=args;C=cos(t);S=sin(t);h+=.145
+        t,c=args;C=cos(t);S=sin(t);h=0
         def pt(u,v,z):return x+C*u-S*v,y+S*u+C*v,h+z
         def piece(u,v,z,w,d,H,col):box(*pt(u,v,z),w,d,H,col,t)
         piece(0,0,.28,4.24,1.78,.53,c)
@@ -751,6 +760,201 @@ def gardens_near(x,y):
                     garden_nodes[key]=garden(key)
 
 
+# Fit a rigid chassis to four tire contacts on the same triangles as path().
+from panda3d.core import Vec3, Mat4
+import bisect, heapq
+def asphalt(x,y):
+    height=None
+    for a,b,c,d,w,_ in nearby.get(cell(x,y),()):
+        if w!=4.1 or x<min(a,c)-5 or x>max(a,c)+5 or y<min(b,d)-5 or y>max(b,d)+5:continue
+        dx,dy=c-a,d-b
+        L=hypot(dx,dy);U,V=dx/L,dy/L
+        f=(x-a)*U+(y-b)*V;g=(x-a)*V-(y-b)*U
+        if not (0<=f<=L and abs(g)<=w):continue
+        n=math.ceil(L/2);i=min(n-1,int(f*n/L));u=f*n/L-i;v=.5+g/(2*w)
+        def corner(j,side):return land(a+dx*j/n+V*w*side,b+dy*j/n-U*w*side)
+        z=(1-u)*corner(i,-1)+v*corner(i+1,1)+(u-v)*corner(i+1,-1) if u>=v else (1-v)*corner(i,-1)+u*corner(i+1,1)+(v-u)*corner(i,1)
+        height=max(z+.14,height if height is not None else -999)
+    return height if height is not None else land(x,y)+(.105 if 9<x<40 and 536<y<556 else .02)
+
+def vehicle_pose(node,x,y,t):
+    C,S=cos(t),sin(t)
+    fl,fr,rl,rr=[asphalt(x+C*u-S*v,y+S*u+C*v) for u in (1.37,-1.37) for v in (-.85,.85)]
+    forward=Vec3(C,-S,(fl+fr-rl-rr)/5.48)
+    left=Vec3(S,C,(fl+rl-fr-rr)/3.4)
+    up=forward.cross(left);up.normalize();forward.normalize()
+    left=up.cross(forward)
+    z=(fl+fr+rl+rr)/4-.009
+    node.setMat(Mat4(*forward,0,*left,0,*up,0,x,-y,z,1))
+    return fl,fr,rl,rr
+
+def car_model(color):
+    global mesh
+    previous=mesh;mesh=Mesh()
+    street_detail('car',0,0,0,color)
+    node=mesh.finish();mesh=previous
+    return node
+
+# Join named streets into circuits. Exclude alleys, parking lanes and highways.
+network=defaultdict(dict)
+for name,kind,points in roads:
+    if not name or kind not in ('residential','tertiary','secondary','primary','unclassified'):continue
+    for a,b in zip(points,points[1:]):
+        a,b=tuple(a),tuple(b);length=math.dist(a,b)
+        if length<.05:continue
+        network[a][b]=network[b][a]=length
+
+def circuit(start,second):
+    # Return by other streets so no car needs to reverse at the route end.
+    queue=[(0,second)];parents={second:None};cost={second:0}
+    while queue:
+        g,a=heapq.heappop(queue)
+        if g>cost[a]:continue
+        if a==start:
+            chain=[start]
+            while parents[chain[-1]] is not None:chain.append(parents[chain[-1]])
+            return [start]+chain[:0:-1]
+        for b,L in network[a].items():
+            if a==second and b==start:continue
+            ng=g+L
+            if ng<cost.get(b,2800):
+                parents[b]=a;cost[b]=ng;heapq.heappush(queue,(ng,b))
+    return []
+
+class Loop:
+    def __init__(self,points):
+        self.pts=[];self.stops=[]
+        def append(x,y):
+            if not self.pts or math.dist(self.pts[-1],(x,y))>.01:self.pts.append((x,y))
+        for i,(x,y) in enumerate(points):
+            X,Y=points[i-1];A,B=points[(i+1)%len(points)]
+            f=hypot(x-X,y-Y);g=hypot(A-x,B-y)
+            u,v=(x-X)/f,(y-Y)/f;p,q=(A-x)/g,(B-y)/g
+            r=min(5.3,f*.44,g*.44)
+            # Quadratic corners tangent to the right-hand lane on each leg.
+            lane=1.17
+            ax,ay=x-v*lane-u*r,y+u*lane-v*r
+            bx,by=x-q*lane+p*r,y+p*lane+q*r
+            scale=lane/max(.65,1+u*p+v*q)
+            cx,cy=x-(v+q)*scale,y+(u+p)*scale
+            for j in range(9):
+                t=j/8;s=1-t
+                append(ax*s*s+2*cx*t*s+bx*t*t,ay*s*s+2*cy*t*s+by*t*t)
+                if j==4 and len(network[x,y])>=3:self.stops.append((len(self.pts)-1,(x,y)))
+        self.dist=[0.]
+        for a,b in zip(self.pts,self.pts[1:]+self.pts[:1]):
+            self.dist.append(self.dist[-1]+math.dist(a,b))
+        self.length=self.dist[-1]
+        self.stops=[(self.dist[i],pt) for i,pt in self.stops]
+    def at(self,d):
+        d%=self.length
+        i=bisect.bisect_right(self.dist,d)-1
+        x,y=self.pts[i];a,b=self.pts[(i+1)%len(self.pts)]
+        t=(d-self.dist[i])/(self.dist[i+1]-self.dist[i])
+        return x+t*(a-x),y+t*(b-y)
+    def pose(self,d):
+        x,y=self.at(d);a,b=self.at(d-1.2);c,e=self.at(d+1.2)
+        return x,y,math.atan2(e-b,c-a)
+
+routes=[];edges=set()
+for start,neighbors in network.items():
+    if len(neighbors)<3:continue
+    for second in neighbors:
+        if (start,second) in edges:continue
+        points=circuit(start,second)
+        if not points:continue
+        for a,b in zip(points,points[1:]+points[:1]):edges.update(((a,b),(b,a)))
+        loop=Loop(points)
+        if loop.length>190 and loop.stops:routes.append(loop)
+
+class Driver:
+    def __init__(self,route,d,paint,speed):
+        self.route=route;self.d=d;self.cruise=speed
+        self.speed=0.;self.pause=0.;self.held=None;self.release=0
+        self.node=car_model(paint);self.x,self.y,self.t=route.pose(d)
+        vehicle_pose(self.node,self.x,self.y,self.t)
+        self.brakes=self.node.attachNewNode('brake lights')
+        global mesh
+        prev=mesh;mesh=Mesh()
+        for side in (-1,1):box(-2.165,side*.57,.59,.025,.48,.18,'ff3822')
+        mesh.finish().reparentTo(self.brakes);mesh=prev
+        self.brakes.setColorScaleOff(1)
+    def step(self,dt,traffic,player):
+        lead=100.;brake=False
+        if self.held is not None and self.d>self.release:
+            traffic.locks.pop(self.held,None);self.held=None
+        if self.held is None:
+            ahead,key=min(((s-self.d)%self.route.length,key) for s,key in self.route.stops)
+            stop=max(0,ahead-10)
+            if stop<.12:
+                self.pause+=dt
+                if self.pause>=1 and key not in traffic.locks:
+                    traffic.locks[key]=self;self.held=key
+                    self.release=self.d+ahead+6;self.pause=0.
+            if self.held is None:lead=stop
+        C,S=cos(self.t),sin(self.t)
+        def gap(x,y,width,space):
+            dx,dy=x-self.x,y-self.y
+            along=dx*C+dy*S
+            if -.05<along<35 and abs(dy*C-dx*S)<width:return max(0,along-space)
+            return 100.
+        if player:
+            lead=min(lead,gap(*player,1.78,3.65))
+            if hypot(self.x-player[0],self.y-player[1])<14:
+                for i in range(1,15):
+                    if math.dist(self.route.at(self.d+i),player)<1.6:
+                        lead=min(lead,max(0,i-3));break
+        for other in traffic.cars:
+            if other is self:continue
+            if cos(other.t-self.t)>.35:
+                lead=min(lead,gap(other.x,other.y,1.86,6.7))
+        target=min(self.cruise,math.sqrt(6.4*lead))
+        if self.held is not None:target=min(5.,target)
+        brake=target<self.speed-.1 or target<.8
+        self.speed=clamp(target,max(0,self.speed-6*dt),self.speed+2.45*dt)
+        if dt and self.speed*dt>lead:self.speed=lead/dt
+        self.d+=dt*self.speed
+        self.x,self.y,self.t=self.route.pose(self.d)
+        vehicle_pose(self.node,self.x,self.y,self.t)
+        if brake:self.brakes.show()
+        else:self.brakes.hide()
+
+class Traffic:
+    def __init__(self):
+        self.cars=[];self.locks={};self.enabled=True
+        self.rng=random.Random(430);self.last=None
+        self.colors=['416b97','b43636','f0e7cf','497769','d58b36','a9b7bb','47485c','793e53']
+    def toggle(self):
+        self.enabled=not self.enabled
+        if not self.enabled:
+            for car in self.cars:car.node.removeNode()
+            self.locks.clear();self.cars.clear()
+        self.last=None
+    def update(self,x,y,dt,fly):
+        if not self.enabled:return
+        if self.last is None or hypot(x-self.last[0],y-self.last[1])>65:
+            fresh=self.last is None or math.dist(self.last,(x,y))>250
+            self.last=(x,y)
+            for car in self.cars[:]:
+                if hypot(car.x-x,car.y-y)>460:
+                    car.node.removeNode();self.cars.remove(car)
+                    self.locks.pop(car.held,None)
+            choices=[]
+            for loop in routes:
+                for j in range(0,int(loop.length),80):
+                    a,b=loop.at(j)
+                    distance=hypot(x-a,y-b)
+                    if (20 if fresh else 130)<distance<325:choices.append((distance,j,loop))
+            choices.sort(key=lambda v:v[0])
+            for _,d,loop in choices:
+                if len(self.cars)>=18:break
+                if min(abs((s-d+loop.length/2)%loop.length-loop.length/2) for s,_ in loop.stops)<15:continue
+                a,b,_=loop.pose(d)
+                if any(hypot(car.x-a,car.y-b)<54 for car in self.cars):continue
+                if sum(car.route==loop for car in self.cars)>=2:continue
+                self.cars.append(Driver(loop,d,self.rng.choice(self.colors),self.rng.uniform(7.6,10.5)))
+        for car in self.cars:car.step(dt,self,None if fly else (x,y))
+
 def grounds(key):
     global mesh
     mesh=Mesh()
@@ -781,7 +985,8 @@ def grounds(key):
         box(x,y,z-.4,.4,.4,h*.62,'765135')
         round_shape(x,y,[(z+h*.37,0),(z+h*.51,h*.29),(z+h*.78,h*.32),(z+h*.96,h*.19),(z+h*1.04,0)],rng.choice(['669a46','497d4a','82a849','517f37']),8)
         round_shape(x,y,[(z+.045,h*.32),(z+.05,0)],'739755',9)
-    for detail in details[key]:street_detail(*detail)
+    for detail in details[key]:
+        if detail[0]!="car":street_detail(*detail)
     if lighting==2:
         # Soft gradients on paving below the lanterns.
         from panda3d.core import TransparencyAttrib
@@ -797,6 +1002,10 @@ def grounds(key):
                         halos.col.addData4(1,.72,.35,.35*(1-k/4)**2)
                     n=halos.n;halos.tri.addVertices(n,n+1,n+2);halos.tri.addVertices(n,n+2,n+3);halos.n+=4
     root=mesh.finish()
+    for kind,x,y,*args in details[key]:
+        if kind=='car':
+            car=car_model(args[1]);car.reparentTo(root)
+            vehicle_pose(car,x,y,args[0])
     if lighting==2 and halos.n:
         glow=halos.finish();glow.reparentTo(root);glow.setTransparency(TransparencyAttrib.MAlpha)
         glow.setDepthWrite(False);glow.setColorScaleOff(1)
@@ -1008,6 +1217,7 @@ class Walk(ShowBase):
         global scene_root
         scene_root=self.render
         self.disableMouse()
+        self.traffic=Traffic();self.accept("t",self.traffic.toggle)
         self.bankclock=StreetClock()
         self.setBackgroundColor(.71,.86,.97,1)
         self.camLens.setFov(84);self.camLens.setNearFar(.09,900)
@@ -1015,7 +1225,7 @@ class Walk(ShowBase):
         landscape()
         self.haze=fog;self.mode=0;self.sky,self.clouds=sky(0);self.kitty=Kitty();self.catview=False
         self.hud=OnscreenText(parent=self.a2dTopLeft,pos=(.05,-.09),scale=.051,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87),mayChange=True)
-        self.help=OnscreenText(parent=self.a2dBottomLeft,text=' WASD walk    Shift run    Space jump    Mouse orbit    Tab cursor    L lighting   B directory   1 track   2 square   3 gym   4 bank    F fly    E/Q height    R reset    Y kitty cam    C paint    Esc exit ',pos=(.04,.055),scale=.029,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87))
+        self.help=OnscreenText(parent=self.a2dBottomLeft,text=' WASD walk    Shift run    Space jump    Mouse orbit    Tab cursor    T traffic   L lighting   B directory   1 track   2 square   3 gym   4 bank    F fly    E/Q height    R reset    Y kitty cam    C paint    Esc exit ',pos=(.04,.055),scale=.029,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87))
         self.keys=set();self.last=None
         from panda3d.core import KeyboardButton
         self.buttons={c:KeyboardButton.asciiKey(c) for c in 'wasdeq'}
@@ -1234,6 +1444,7 @@ class Walk(ShowBase):
         stream(x,y)
         gardens_near(x,y)
         self.bankclock.update(x,y)
+        self.traffic.update(x,y,dt,self.fly)
         self.update_map(x,y)
         for root,X,Y,u,v,heading,slope in road_labels:
             if hypot(X-x,Y-y)>78:
@@ -1300,6 +1511,9 @@ if __name__=='__main__':
             for _ in range(3):app.graphicsEngine.renderFrame()
             app.win.saveScreenshot(name+'.png')
         shot('start')
+        assert app.traffic.cars
+        app.traffic.toggle();assert not app.traffic.cars
+        app.traffic.toggle();app.advance(0);assert app.traffic.cars
         start=app.kitty.body.getH()
         for _ in range(80):
             app.orbit(2*pi/(80*.004),0);app.advance(.016)
@@ -1330,6 +1544,8 @@ if __name__=='__main__':
         app.yaw=-.78;app.pitch=1;app.advance(0);shot('corner')
         app.cat_cam();app.advance(.05);shot('yk');app.cat_cam()
         app.yaw=1.07;app.pitch=-4;app.advance(0);shot('home');app.pitch=0
+        app.x=-3;app.y=40;app.yaw=2.34;app.pitch=-7;app.advance(.03);shot('hill')
+        app.reset()
         app.yaw=pi;app.keys.add('w')
         for _ in range(800):app.advance(.05)
         assert abs(app.y-148)<.1
@@ -1398,5 +1614,6 @@ if __name__=='__main__':
         app.advance(.01);assert app.bankclock.text=='55°F';shot('temp')
         app.bankclock.sample=(datetime.now(timezone.utc)-timedelta(hours=3),55)
         app.advance(.01);assert ':' in app.bankclock.text
+        print('Routes',len(routes),'vehicles',len(app.traffic.cars))
         print('Passed')
     else:app.run()
