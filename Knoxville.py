@@ -26,7 +26,7 @@ for entry in places:
     if entry[2] in ("Mike's Towing","Pierschbacher Funeral Home"):entry[3]=1
     if entry[2]=="Knoxvile Barber Shop":entry[2]="Knoxville Barber Shop"
 check='--test'  in sys.argv
-loadPrcFileData('', 'window-title Knoxville | Roche and Rock Island\nwin-size 1280 720\nsync-video true\naudio-library-name null\n')
+loadPrcFileData('', 'window-title Knoxville | Roche and Rock Island\nwin-size 1280 720\nsync-video true\naudio-library-name p3openal_audio\n')
 if check:loadPrcFileData('','window-type offscreen\nload-display p3headlessgl')
 def clamp(x,a,b):return min(b,max(x,a))
 def land(x,y):
