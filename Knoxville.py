@@ -2383,6 +2383,115 @@ class XboxPad:
         self.retry=now+1
         self.neutral()
 
+def inside_area(edges,x,y):
+    inside=False
+    for a,b,c,d in edges:
+        if (b>y)!=(d>y) and x<a+(y-b)*(c-a)/(d-b):
+            inside=not inside
+    return inside
+
+class AreaMusic:
+    # First containing polygon wins, independent of the unlocked chapter.
+    names='home water north gym downtown east parks raceway south industry outskirts limits'.split()
+    levels=(0.,.13,.25,.40)
+    def __init__(self,app):
+        self.app=app
+        self.level=2
+        self.current=self.pending=None
+        self.dwell=0.
+        self.playing={}
+        self.missing=set()
+        self.resume={}
+        self.last_position=None
+        self.stalled=0.
+        self.enabled=bool(app.musicManager)
+        if self.enabled:app.musicManager.setConcurrentSoundLimit(2)
+
+    def zone(self,x,y):
+        for i,edges in enumerate(self.app.edges[:-1]):
+            if inside_area(edges,x,y):return i
+        return len(self.names)-1
+
+    def volume(self):
+        if not self.app.playing or self.app.taskMgr.hasTaskNamed('title-intro'):return
+        self.level=(self.level+1)%len(self.levels)
+        if not self.level:self.stop()
+        self.app.notice(('Music off','Music low','Music medium','Music high')[self.level])
+
+    def release(self,i):
+        sound,_=self.playing.pop(i)
+        self.resume[i]=sound.getTime()
+        sound.stop()
+
+    def stop(self):
+        for i in list(self.playing):self.release(i)
+        self.current=self.pending=None
+        self.dwell=0.
+
+    def switch(self,i):
+        from panda3d.core import Filename
+        if i not in self.playing:
+            name=self.names[i]+'.ogg'
+            path=Path(__file__).resolve().parent/'music'/name
+            try:
+                if not path.is_file():raise FileNotFoundError(name)
+                sound=self.app.loader.loadMusic(Filename.fromOsSpecific(str(path)).getFullpath())
+                if not sound or sound.length()<=0:raise ValueError(name)
+            except (OSError,ValueError,RuntimeError) as error:
+                print('Skipping area music',name,error)
+                self.missing.add(i)
+                return
+            if len(self.playing)>=2:
+                self.release(min(self.playing,key=lambda j:self.playing[j][1]))
+            sound.setLoop(False)
+            sound.setVolume(0.)
+            sound.setTime(self.resume.get(i,0.)%sound.length())
+            sound.play()
+            self.playing[i]=[sound,0.]
+        self.current=i
+        self.last_position=None
+        self.stalled=0.
+
+    def keep_looping(self,sound,dt):
+        # Explicitly rewind each stream. Some OpenAL streams report PLAYING
+        # after a native loop while the playhead hovers around the end.
+        if not self.app.musicManager.getActive():
+            self.last_position=None
+            self.stalled=0.
+            return
+        pos=sound.getTime()
+        if self.last_position is None or abs(pos-self.last_position)>.025:
+            self.last_position=pos
+            self.stalled=0.
+        else:
+            self.stalled+=dt
+        # Reported OGG durations can include a final partial decoder block.
+        if pos>=sound.length()-.08 or sound.status()!=sound.PLAYING or self.stalled>=1.5:
+            sound.stop()
+            sound.setTime(0.)
+            sound.play()
+            self.last_position=None
+            self.stalled=0.
+
+    def update(self,dt):
+        if not self.enabled or not self.level:return
+        dt=clamp(dt,0,.2)
+        i=self.zone(self.app.x,self.app.y)
+        if i!=self.pending:
+            self.pending=i
+            self.dwell=0.
+        self.dwell+=dt
+        if i!=self.current and i not in self.missing and (self.current is None or self.dwell>=1.25):
+            self.switch(i)
+        for j,(sound,gain) in list(self.playing.items()):
+            gain=clamp(gain+(1 if j==self.current else -1)*dt/2.5,0.,1.)
+            if not gain and j!=self.current:
+                self.release(j)
+                continue
+            if j==self.current:self.keep_looping(sound,dt)
+            self.playing[j][1]=gain
+            sound.setVolume(self.levels[self.level]*sin(gain*pi/2))
+
 class Walk(ShowBase):
     def poll_pad(self,task):
         p=self.pad
@@ -2422,6 +2531,7 @@ class Walk(ShowBase):
             return
         if hit & p.VIEW:self.city_map()
         elif hit & p.MENU:self.directory_toggle()
+        elif hit & 0x0080:self.score.volume()  # Right stick click
         elif hit & p.Y:self.cat_cam()
         elif hit & p.UP:self.toggle()
         elif hit & p.DOWN:self.light()
@@ -2445,11 +2555,7 @@ class Walk(ShowBase):
 
     def allowed(self,x,y):
         if not self.bounds:return True
-        inside=False
-        for a,b,c,d in self.edges[self.stage]:
-            if (b>y)!=(d>y) and x<a+(y-b)*(c-a)/(d-b):
-                inside=not inside
-        return inside
+        return inside_area(self.edges[self.stage],x,y)
 
     def slot(self):
         return self.save_dir/('story.json' if self.story else 'roam.json')
@@ -2525,7 +2631,9 @@ class Walk(ShowBase):
         if self.save_timer>=10:self.save_slot()
 
     def userExit(self):
-        if getattr(self,'playing',False):self.save_slot()
+        if getattr(self,'playing',False):
+            self.save_slot()
+            self.score.stop()
         super().userExit()
 
     def notice(self,message):
@@ -2581,6 +2689,7 @@ class Walk(ShowBase):
         if DEV_TERRITORY_KEYS:
             label+='\nF6 mode'+('   F7 open   F8 reset' if self.story else '')
         label+='\n'+clock_text(self.minutes)+(' AM' if self.minutes<720 else ' PM')+'    M  City map'
+        label+='    '+('RS' if self.pad.slot is not None else 'U')+' music'
         if not self.can_save:label+='\nSave unreadable - read only'
         elif self.gate_time:label+='\n'+self.gate_message
         if self.gate_label.getText()!=label:self.gate_label.setText(label)
@@ -2666,6 +2775,8 @@ class Walk(ShowBase):
                 X,Y,_=anchors[a,b,n]
                 self.discovery_sites.append((stop_id(p),X,Y))
         self.playing=check
+        self.score=AreaMusic(self)
+        self.accept('u',self.score.volume)
         if check:
             self.test_dir=tempfile.TemporaryDirectory()
             self.save_dir=Path(self.test_dir.name)
@@ -3106,6 +3217,7 @@ class Walk(ShowBase):
                 self.centered=False
         self.held_pad()
         self.advance(dt,elapsed)
+        self.score.update(elapsed)
         return task.cont
     def advance(self,dt,elapsed=None):
         if self.atlas is not None or self.directory or self.gameover:return
