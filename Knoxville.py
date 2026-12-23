@@ -2176,7 +2176,72 @@ class SprintMeter:
         if self.label.getText()!=label:self.label.setText(label)
         if self.value.getText()!=value:self.value.setText(value)
 
+# Prototype gates. Each row adds territory to the previous one.
+# Name, inclusive west/north/east/south in map metres, milestone to advance.
+DEV_TERRITORY_KEYS=True
+TERRITORIES=(
+    ('Home Turf',(-115,-112,118,121),'gate_1'),
+    ('Water Works',(-175,-135,170,330),'gate_2'),
+    ('Downtown',(-335,-260,465,950),'gate_3'),
+    ('Raceway',(-1300,-420,500,990),'gate_4'),
+    ('All Knoxville',None,None),
+)
+
 class Walk(ShowBase):
+    @property
+    def bounds(self):
+        return TERRITORIES[self.stage][1] if self.story else None
+
+    def allowed(self,x,y):
+        if not self.bounds:return True
+        w,n,e,s=self.bounds
+        return w<=x<=e and n<=y<=s
+
+    def notice(self,message):
+        self.gate_message=message
+        self.gate_time=2.5
+
+    def complete_goal(self,key):
+        # Future missions can report their ID here. Duplicate events do nothing.
+        if not self.story or not key or key!=TERRITORIES[self.stage][2]:return False
+        self.stage+=1
+        self.__dict__.pop('origin',None)
+        self.notice('Opened '+TERRITORIES[self.stage][0])
+        return True
+
+    def dev_gate(self,key):
+        if self.directory or self.gameover or self.taskMgr.hasTaskNamed('title-intro'):return
+        if key=='f6':
+            self.story=not self.story
+            self.gate_time=0
+            if not self.allowed(self.x,self.y):
+                self.reset()
+                self.notice('Back on Home Turf')
+        elif not self.story:return
+        elif key=='f7':
+            self.complete_goal(TERRITORIES[self.stage][2])
+            return
+        elif key=='f8':
+            self.stage=0
+            self.reset()
+            self.notice('Progress reset')
+        self.__dict__.pop('origin',None)
+
+    def show_gate(self,dt):
+        self.gate_time=max(0,self.gate_time-dt)
+        label='FREE ROAM'
+        if self.story:
+            label='STORY  /  '+TERRITORIES[self.stage][0]
+            if self.bounds:
+                w,n,e,s=self.bounds
+                edge=min(self.x-w,e-self.x,self.y-n,s-self.y)
+                label+='\n'+('Boundary ahead' if edge<8 else 'Next: '+TERRITORIES[self.stage+1][0])
+        if DEV_TERRITORY_KEYS:
+            label+='\nF6 mode'+('   F7 open   F8 reset' if self.story else '')
+        if self.gate_time:label+='\n'+self.gate_message
+        if self.gate_label.getText()!=label:self.gate_label.setText(label)
+
+
     def __init__(self):
         super().__init__()
         global scene_root
@@ -2224,6 +2289,14 @@ class Walk(ShowBase):
         self.pin=OnscreenText(parent=self.map,text='O',pos=(-.038,-.132),scale=.034,fg=(.12,.8,1,1))
         self.dot.setBin('fixed',3);self.pin.setBin('fixed',2)
         for label in self.labels:label.setBin('fixed',3)
+        self.story=not DEV_TERRITORY_KEYS
+        self.stage=0
+        self.gate_time=0
+        self.gate_label=OnscreenText(parent=self.map,pos=(0,-.37),scale=.036,
+            fg=(1,.87,.45,1),bg=(.035,.115,.17,.94),mayChange=True)
+        self.gate_label.setBin('fixed',3)
+        if DEV_TERRITORY_KEYS:
+            for key in ('f6','f7','f8'):self.accept(key,self.dev_gate,[key])
         self.directory=False;self.selection=0
         self.stops=[(0,0,'Roche & Rock Island',0),(-990,-34,'Knoxville Raceway',0),(221,811,'Downtown square',0)]
         self.stops+=sorted([p for p in places if p[2]!='Knoxville Raceway'],key=lambda p:(-p[3],p[2].lower()))
@@ -2278,7 +2351,7 @@ class Walk(ShowBase):
                 for j in range(20):
                     a=self.x+r*cos(j*pi/10);b=self.y+r*sin(j*pi/10)
                     if not (-3100<a<3900 and -1800<b<4200):continue
-                    if blocked(a,b,1) or on_fence(a,b):continue
+                    if not self.allowed(a,b) or blocked(a,b,1) or on_fence(a,b):continue
                     if any(dist(a,b,s)<s[4]+1.2 for s in nearby[cell(a,b)]):continue
                     self.x,self.y=a,b
                     return
@@ -2317,12 +2390,23 @@ class Walk(ShowBase):
         start=self.selection//10*10
         rows=['   KNOXVILLE    /    DESTINATIONS                     '+str(1+start//10)+' / '+str(math.ceil(len(self.stops)/10))+'   ','']
         for i,(a,b,n,biz) in enumerate(self.stops[start:start+10],start):
-            rows.append(('   >   ' if i==self.selection else '        ')+('Business    ' if biz else 'Place         ')+n[:49]+f'    {hypot(self.x-a,self.y-b)/1000:.1f} km   ')
+            rows.append(('   >   ' if i==self.selection else '        ')+('LOCKED     ' if not self.allowed(a,b) else 'Business    ' if biz else 'Place         ')+n[:49]+f'    {hypot(self.x-a,self.y-b)/1000:.1f} km   ')
         rows+=['','   Up / Down select     Left / Right page     Enter visit     B close   ']
         self.panel.setText('\n'.join(rows))
     def go(self):
         if self.directory:self.travel(self.selection)
     def travel(self,index):
+        if not self.allowed(*self.stops[index][:2]):
+            self.directory=False
+            self.panel.hide()
+            self.notice('Destination locked')
+            return
+        self._travel(index)
+        if not self.allowed(self.x,self.y):
+            self.reset()
+            self.notice('Arrival outside territory')
+
+    def _travel(self,index):
         a,b,n,_=self.stops[index]
         self.directory=False;self.panel.hide();self.reset()
         if index==0:return
@@ -2363,7 +2447,22 @@ class Walk(ShowBase):
             lines.setColor(*((1,.62,.28,1) if w==14 else (.65,.83,.85,1)))
             lines.moveTo((a+lo*(c-a))*.00059,0,-(b+lo*(d-b))*.00059)
             lines.drawTo((a+hi*(c-a))*.00059,0,-(b+hi*(d-b))*.00059)
+        if self.bounds:
+            w,n,e,s=self.bounds
+            border=LineSegs()
+            border.setThickness(3)
+            border.setColor(1,.85,.16,1)
+            for X in (w,e):
+                if abs(X-x)<=410:
+                    border.moveTo((X-x)*.00059,0,min(410,y-n)*.00059)
+                    border.drawTo((X-x)*.00059,0,max(-410,y-s)*.00059)
+            for Y in (n,s):
+                if abs(Y-y)<=410:
+                    border.moveTo(max(-410,w-x)*.00059,0,(y-Y)*.00059)
+                    border.drawTo(min(410,e-x)*.00059,0,(y-Y)*.00059)
         self.maplines=self.map.attachNewNode(lines.create());self.maplines.setBin('fixed',1)
+        if self.bounds:
+            self.maplines.attachNewNode(border.create()).setBin('fixed',2)
         if max(abs(x+65),abs(y-206))<405:
             self.pin.show();self.pin.setPos((-65-x)*.00059,(y-206)*.00059-.012)
         else:self.pin.hide()
@@ -2438,8 +2537,11 @@ class Walk(ShowBase):
             turn=car.t-theta
             self.x=car.x+rx*cos(turn)-ry*sin(turn)
             self.y=car.y+ry*cos(turn)+rx*sin(turn)
-            self.facing+=turn
-            self.alt=car_deck(car,self.x,self.y,.001)-foot_level(self.x,self.y)
+            if not self.allowed(self.x,self.y):
+                self.reset()
+                self.notice('Ride left area - back home')
+            else:self.facing+=turn
+            if self.ride:self.alt=car_deck(car,self.x,self.y,.001)-foot_level(self.x,self.y)
         elif car:
             self.ride=None;self.grounded=False
         nearby_cars=[c for c in self.traffic.cars if abs(c.x-self.x)<5 and abs(c.y-self.y)<5]
@@ -2452,6 +2554,11 @@ class Walk(ShowBase):
         dy=speed*(u*sin(heading)-v*cos(heading))
         dx+=dt*self.drift[0];dy+=dt*self.drift[1]
         x=clamp(self.x+dx,-3100,3900);y=clamp(self.y+dy,-1800,4200)
+        bounds=self.bounds
+        if bounds:
+            west,north,east,south=bounds
+            x=clamp(x,west,east)
+            y=clamp(y,north,south)
         # Integrate feet in world coordinates so stepping off a roof starts a fall.
         steps=max(1,math.ceil(max(abs(dx),abs(dy))/.14),math.ceil(dt*60))
         delta=dt/steps
@@ -2480,6 +2587,9 @@ class Walk(ShowBase):
                 feet+=self.v*delta-6.5*delta**2
                 self.v-=13*delta
             X=self.x+(x-oldx)/steps;Y=self.y+(y-oldy)/steps
+            if bounds:
+                X=clamp(X,west,east)
+                Y=clamp(Y,north,south)
             # Hold jump against an accessible eave for a short scramble.
             if k('space') and not self.fly and not self.grounded and (dx or dy):
                 reach=.52/hypot(dx,dy)
@@ -2523,6 +2633,7 @@ class Walk(ShowBase):
             elif self.immunity>0:health+=f'{self.status}   Safe {math.ceil(self.immunity)}s  '
         if self.health.getText()!=health:self.health.setText(health)
         self.update_map(x,y)
+        self.show_gate(dt)
         visible=set()
         for root,X,Y,u,v,along,across,h in (r for key in cells(x,y,78) for r in road_labels.get(key,())):
             distance=hypot(X-x,Y-y)
@@ -2642,6 +2753,30 @@ if __name__=='__main__':
         app.reset();app.advance(.01)
         assert not app.speedway.active and any(a.site for a in wild.animals)
         print('Square wildlife and raceway exclusion passed')
+        if DEV_TERRITORY_KEYS:
+            app.travel(1)
+            app.dev_gate('f6')
+            assert app.story and app.x==app.y==0
+            app.travel(1)
+            assert app.x==app.y==0 and not app.complete_goal('gate_2')
+            app.fly=True;app.alt=30;app.x=117;app.yaw=pi/2
+            app.keys={'w','shift'};app.advance(.08);app.keys.clear()
+            assert app.x==118
+            app.reset()
+            app.dev_gate('f7')
+            assert app.allowed(-65,206) and not app.complete_goal('gate_1')
+            app.dev_gate('f6');app.dev_gate('f6')
+            assert app.stage==1 and not app.allowed(221,811)
+            app.dev_gate('f7');app.travel(2)
+            assert app.x==242 and not app.allowed(-990,-34)
+            app.dev_gate('f7');app.travel(1)
+            assert app.x==-992
+            app.dev_gate('f7');app.dev_gate('f7')
+            assert app.bounds is None
+            app.dev_gate('f8')
+            assert app.stage==0 and app.x==app.y==0
+            app.dev_gate('f6');app.advance(.01)
+            print('Story gates and Free Roam passed')
         # Board a moving vehicle, stay on through braking and a turn, then leap off.
         app.reset();app.keys.clear()
         app.traffic.toggle();app.traffic.toggle()
