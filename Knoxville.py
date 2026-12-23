@@ -2737,4 +2737,7 @@ if __name__=='__main__':
         app.immunity=0;app.lives=1;app.check_traffic(.05);assert app.gameover
         app.traffic_mode();assert app.lives==9 and not app.gameover
         print('Passed')
-    else:app.run()
+    else:
+        from title_intro import TitleIntro
+        app.title_intro = TitleIntro(app)
+        app.run()
