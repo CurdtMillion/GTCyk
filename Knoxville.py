@@ -1955,7 +1955,9 @@ class Critter:
         bird=k=='bird';rabbit=k=='rabbit'
         distance=hypot(x-app.x,y-app.y)
         alert=(5.8 if app.sprinting else 3.85)+(.6 if bird else 0)
-        threat=distance<alert and app.alt<2.5 and not app.fly
+        if app.sneaking:alert*=.42
+        heard=app.call_time>.4 and hypot(x-app.call_origin[0],y-app.call_origin[1])<11
+        threat=heard or (not app.cover and distance<alert and app.alt<2.5 and not app.fly)
         self.timer-=dt
         if self.state in ('graze','wander','return') and threat:
             self.state='freeze';self.timer=.09 if bird or app.sprinting else .36
@@ -2163,6 +2165,9 @@ class Kitty:
             self.body.hide();self.shadow.hide()
             return
         self.body.show();self.shadow.show()
+        if app.cover:
+            self.body.hide();self.shadow.hide()
+            return
         running=app.sprinting
         airborne=app.alt>0 and app.v!=0
         self.stride+=min(distance,1.0)*(6.8 if running else 9.2)
@@ -2178,15 +2183,34 @@ class Kitty:
         self.body.setPos(self.x,-self.y,base+app.alt)
         self.body.setH(-math.degrees(app.facing))
         bounce=.008*sin(self.t*3) if not app.moving else .022*abs(sin(phase))
-        self.torso.setZ(.3+bounce)
+        seated=app.pose in ('sit','groom')
+        low=app.sneaking
+        wash=app.pose=='groom'
+        cycle=(app.groom_time*1.25)%1
+        stroke=.5-.5*cos(cycle*2*pi) if wash else 0
+        self.torso.setP(38 if seated else 0)
+        self.torso.setY(-.025 if seated else 0)
+        self.torso.setZ((.195 if low else .30)+bounce)
+        self.head.setY(.32 if low else .19 if seated else .25)
+        self.head.setX(.042 if wash else 0)
+        self.head.setR(12*stroke if wash else 0)
+        self.tail.setPos(0,-.225 if seated else -.28,.092 if seated or low else .29)
         self.head.setZ(.46+bounce*.74)
         self.head.setP(clamp(app.v*2,-12,12) if airborne else 2*sin(self.t*2))
-        blink=min(1,.07+abs((self.t%4.25)-2.1)*12)
+        if seated:self.head.setZ(.57+bounce)
+        if low:self.head.setZ(.285+bounce)
+        if wash:self.head.setP(-28+22*stroke)
+        if app.call_time>.38:self.head.setP(14*sin((.8-app.call_time)*7.5))
+        blink=.16 if wash else min(1,.07+abs((self.t%4.25)-2.1)*12)
         for eye in self.eyes:eye.setSz(blink)
         a=b=c=0
         for j,segment in enumerate(self.tailballs):
             bend=(1.12 if running else .55)-j*.076+.12*sin(self.t*3-j*.21)
             sway=.29*sin(self.t*2.6-j*.14)
+            if seated:
+                bend=1.55-.05*sin(j*.6+self.t)
+                sway=min(2.55,j*.24)+.12*sin(self.t*2-j*.12)
+            elif low:bend=1.47+.08*sin(j*.5+self.t*3)
             segment.setPos(a,b,c)
             a+=.051*sin(sway);b-=.051*sin(bend)*cos(sway);c+=.051*cos(bend)*cos(sway)
         for leg,side,end in self.legs:
@@ -2204,6 +2228,24 @@ class Kitty:
             leg.setY(.193*end+offset-.194*sin(pitch))
             leg.setZ(.046+.194*cos(pitch)-.02*sin(pitch)+lift)
             leg.setP(-end*40 if airborne else math.degrees(pitch))
+            leg.setScale(1)
+            leg.setX(.098*side)
+            if low:
+                leg.setSz(.55)
+                leg.setZ(.137+lift*.38)
+            if seated:
+                if end<0:
+                    leg.setPos(.127*side,-.16,.133)
+                    leg.setScale(1.19,1.35,.55)
+                else:
+                    leg.setPos(.09*side,.143,.305)
+                    leg.setSz(1.26)
+            if wash and end>0 and side>0:
+                # Lift the paw to the muzzle, then wipe up the cheek.
+                lift=min(1,(3.2-app.groom_time)*4,app.groom_time*4)
+                leg.setSz(1.26-.44*lift)
+                leg.setPos(.09+.105*stroke*lift,.143+.043*lift,.305+.052*lift)
+                leg.setP((108+51*stroke)*lift)
 
 class Stamina:
     capacity=8.0
@@ -2356,13 +2398,14 @@ class XboxPad:
     def neutral(self):
         self.move=self.look=(0.,0.)
         self.held=self.pressed=0
-        self.run=False
+        self.run=self.crouch=False
         self.previous=None
 
     def sample(self,state):
         self.move=stick(state.lx,state.ly,7849)
         self.look=stick(state.rx,state.ry,8689)
         self.run=state.rt>40
+        self.crouch=state.lt>40
         self.held=state.buttons
         self.pressed=0 if self.previous is None else self.held & ~self.previous
         self.previous=self.held
@@ -2538,10 +2581,15 @@ class Walk(ShowBase):
         elif DEV_TERRITORY_KEYS and hit & p.LEFT:self.dev_gate('f6')
         elif DEV_TERRITORY_KEYS and hit & p.RIGHT:self.dev_gate('f7')
         elif hit & p.A:self.jump()
+        elif hit & p.X:self.cat_action('interact')
+        elif hit & p.B:self.cat_action('sit')
+        elif hit & p.LB:self.cat_action('groom')
+        elif hit & p.RB:self.cat_action('meow')
 
     def held_pad(self):
         p=self.pad
         if self.directory or self.atlas is not None or self.gameover:return
+        if p.crouch:self.keys.add('control')
         if p.run:self.keys.add('shift')
         if p.held & p.A:self.keys.add('space')
         if self.fly:
@@ -2716,20 +2764,35 @@ class Walk(ShowBase):
         self.speedway=Speedway()
         self.wildlife=Wildlife();self.accept("f4",self.wildlife.toggle)
         self.hud=OnscreenText(parent=self.a2dTopLeft,pos=(.05,-.09),scale=.051,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87),mayChange=True)
-        self.help=OnscreenText(parent=self.a2dBottomLeft,text=' WASD move   Shift run    Space jump/hold to climb  Mouse orbit    Tab cursor    T traffic   H hazard   F3 fps  F4 wildlife  L skip time   B directory   1 track   2 square   3 gym   4 bank    F fly    E/Q height    R reset    Y kitty cam    Esc exit ',pos=(.04,.055),scale=.026,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87))
+        self.help=OnscreenText(parent=self.a2dBottomLeft,text=' WASD move   Shift run    Space jump/hold to climb  Mouse orbit    Tab cursor    T traffic   H hazard   Ctrl sneak   E interact   C sit   G groom   Q meow   B directory   F fly   E/Q height   R reset   Esc exit ',pos=(.04,.055),scale=.026,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87))
         self.pad=XboxPad()
         self.key_help=self.help.getText()
         self.pad_help=(' Xbox   LS move   RS look   RT run   A jump/climb   Y view   View map   Menu destinations'
-                       '   D-pad: Up fly   Down time   Left mode   Right chapter   LB/RB descend/ascend ')
+                       '   LT sneak   X interact   B sit   LB groom   RB meow   D-pad up fly ')
         if self.pad.read:self.taskMgr.add(self.poll_pad,'xbox-input',sort=-1)
         self.keys=set();self.last=None
         from panda3d.core import KeyboardButton
         self.buttons={c:KeyboardButton.asciiKey(c) for c in 'wasdeq'}
         self.buttons['space']=KeyboardButton.space()
+        self.buttons['control']=KeyboardButton.control()
+        self.action_keys=set()
+        self.interactions=[self.parked_actions]
+        self.calls=[]
+        self.call_index=0
+        from panda3d.core import Filename
+        for clip in ('neutral_1','curious_1','happy_1'):
+            path=Path(__file__).resolve().parent/'assets'/'audio'/'animals'/'yk'/(clip+'.wav')
+            if path.is_file():
+                sound=self.loader.loadSfx(Filename.fromOsSpecific(str(path)).getFullpath())
+                if sound:
+                    sound.setVolume(.62)
+                    self.calls.append(sound)
+        self.buttons.update({c:KeyboardButton.asciiKey(c) for c in 'cg'})
         for name in ('arrow_left','arrow_right','arrow_up','arrow_down','shift','lshift','rshift'):
             self.buttons[name]=getattr(KeyboardButton,name.replace('arrow_', ''))()
         self.accept('l',self.light)
         self.accept('shift-space',self.jump)
+        self.accept('control-space',self.jump)
         self.accept('r',lambda: self.reset() if self.atlas is None else None)
         self.accept('space',self.jump);self.accept('f',self.toggle)
         self.captured=False
@@ -2825,6 +2888,7 @@ class Walk(ShowBase):
             if car is self.ride or car.speed<.35:continue
             if self.alt>.65 and foot_level(self.x,self.y)+self.alt>=car_deck(car,self.x,self.y,.56)-.08:continue
             if not touches_car(self.x,self.y,car.x,car.y,car.t):continue
+            self.cover=None;self.clear_pose()
             self.lives-=1
             self.immunity=4.
             if self.lives==0:
@@ -3155,11 +3219,84 @@ class Walk(ShowBase):
             self.pin.show();self.pin.setPos((-65-x)*.00059,(y-206)*.00059-.012)
         else:self.pin.hide()
     def cat_cam(self):
-        if self.atlas is not None:return
+        if self.atlas is not None or self.cover:return
         if self.fly:return
         self.catview=not self.catview
         self.pitch=-10 if self.catview else -9
+    def clear_pose(self):
+        self.pose=''
+        self.groom_time=0.
+        self.sneaking=False
+
+    def parked_actions(self):
+        # Providers yield (distance, prompt, callback). Dynamic actors can
+        # register another provider without adding keyboard or gamepad bindings.
+        if not self.grounded or self.alt>.1 or self.ride:return
+        for a,b,w,d,u,v,kind in perches.get(prop_key(self.x,self.y),()):
+            dx,dy=self.x-a,self.y-b
+            along=dx*u+dy*v
+            across=dy*u-dx*v
+            if kind=='car' and abs(along)<.88 and d<=abs(across)<=d+1.05:
+                if blocked(self.x,self.y,.18) or on_fence(self.x,self.y):continue
+                if any(not self.allowed(a+dx*i/8,b+dy*i/8) or
+                       blocked(a+dx*i/8,b+dy*i/8,.16,skip_perches=True) or
+                       on_fence(a+dx*i/8,b+dy*i/8) for i in range(9)):continue
+                yield hypot(dx,dy),'Hide under car',lambda x=a,y=b:self.hide_under(x,y)
+            if kind in ('bench','picnic') and hypot(dx,dy)<1.85:
+                yield hypot(dx,dy),'Rest beside '+('bench' if kind=='bench' else 'table'),self.rest_here
+
+    def rest_here(self):
+        self.pose='sit'
+
+    def nearby_action(self):
+        if self.cover:return (0,'Come out',self.leave_cover)
+        if self.fly or self.gameover:return None
+        return min((item for provider in self.interactions for item in provider()),
+                   key=lambda item:item[0],default=None)
+
+    def hide_under(self,x,y):
+        self.clear_pose()
+        self.cover=(self.x,self.y)
+        self.safe_pos=self.cover
+        self.catview=False
+        self.x,self.y=x,y
+        self.alt=self.v=0
+        self.drift=(0.,0.)
+
+    def leave_cover(self):
+        x,y=self.cover
+        if any(touches_car(x,y,c.x,c.y,c.t) for c in self.traffic.cars):
+            self.notice('Wait for traffic')
+            return
+        self.x,self.y=x,y
+        self.cover=None
+
+    def cat_action(self,action):
+        if not self.playing or self.gameover or self.fly or self.directory or self.atlas is not None:return
+        if action=='meow':
+            if self.call_time>0:return
+            self.call_time=.8
+            self.call_origin=self.x,self.y
+            if self.calls:
+                self.calls[self.call_index%len(self.calls)].play()
+                self.call_index+=1
+            return
+        if action=='interact':
+            choice=self.nearby_action()
+            if choice:choice[2]()
+            else:self.notice('Nothing in reach')
+            return
+        if self.cover or not self.grounded or self.ride:return
+        if action=='sit':self.pose='' if self.pose else 'sit'
+        elif action=='groom':
+            self.pose='groom'
+            self.groom_time=3.2
+
     def reset(self):
+        self.cover=None
+        self.clear_pose()
+        self.call_time=0.
+        self.call_origin=(0,0)
         self.stamina=Stamina();self.sprinting=False
         self.catview=False
         self.facing=pi+.30;self.moving=False
@@ -3167,8 +3304,9 @@ class Walk(ShowBase):
         self.ride=None;self.drift=(0.,0.);self.grab_limit=-float('inf')
         self.yaw=pi+.30;self.pitch=-9;self.fly=False;self.note=''
     def jump(self):
-        if self.atlas is not None:return
+        if self.atlas is not None or self.cover:return
         if not self.fly and self.grounded and not self.gameover and not self.directory:
+            self.clear_pose()
             self.grab_limit=foot_level(self.x,self.y)+self.alt+4.32
             if self.ride:
                 self.drift=(self.ride.speed*cos(self.ride.t),self.ride.speed*sin(self.ride.t))
@@ -3176,7 +3314,8 @@ class Walk(ShowBase):
             self.v=6.85
             self.grounded=False
     def toggle(self):
-        if self.atlas is not None:return
+        if self.atlas is not None or self.cover:return
+        self.clear_pose()
         if self.fly and (blocked(self.x,self.y) or on_fence(self.x,self.y) or
                          any(touches_car(self.x,self.y,c.x,c.y,c.t) for c in self.traffic.cars)):
             self.note='Move to open ground to land';return
@@ -3215,6 +3354,10 @@ class Walk(ShowBase):
                 self.centered=self.win.movePointer(0,cx,cy)
             else:
                 self.centered=False
+        pressed=self.keys-self.action_keys
+        self.action_keys=self.keys.copy()
+        for key,action in [('e','interact'),('q','meow'),('c','sit'),('g','groom')]:
+            if key in pressed:self.cat_action(action)
         self.held_pad()
         self.advance(dt,elapsed)
         self.score.update(elapsed)
@@ -3251,8 +3394,16 @@ class Walk(ShowBase):
         u=k('d')-k('a');v=k('w')-k('s')
         if not (u or v):u,v=self.pad.move
         heading=self.yaw
-        boost=self.stamina.sprint_time(dt,k('shift') and (u or v) and not self.fly)
+        self.call_time=max(0.,self.call_time-dt)
+        if self.cover:u=v=0
+        if u or v or not self.grounded or self.fly or self.ride or k('control'):self.clear_pose()
+        if self.pose=='groom':
+            self.groom_time=max(0.,self.groom_time-dt)
+            if not self.groom_time:self.pose='sit'
+        self.sneaking=bool(k('control') and self.grounded and not (self.cover or self.fly or self.ride))
+        boost=self.stamina.sprint_time(dt,k('shift') and (u or v) and not self.fly and not self.sneaking)
         speed=(18*dt*(2.4 if k('shift') else 1) if self.fly else 3.7*(dt+1.4*boost))/max(1,hypot(u,v))
+        if self.sneaking:speed*=.38
         dx=speed*(u*cos(heading)+v*sin(heading))
         dy=speed*(u*sin(heading)-v*cos(heading))
         dx+=dt*self.drift[0];dy+=dt*self.drift[1]
@@ -3281,7 +3432,7 @@ class Walk(ShowBase):
             # Allow a cat who dropped beside a bumper to leave the clearance zone.
             return (margin>0 and perch_top(self.x,self.y,margin)>feet+.065
                     and perch_top(a,b)<=feet+.065)
-        for j in range(steps):
+        for j in range(0 if self.cover else steps):
             if not self.fly and not self.grounded:
                 feet+=self.v*delta-6.5*delta**2
                 self.v-=13*delta
@@ -3353,7 +3504,10 @@ class Walk(ShowBase):
         if self.catview and not self.fly:
             self.camera.setPos(x,-y,floor_height(x,y)+.69+self.alt)
             self.kitty.body.hide()
-        if not self.fly and not self.catview:
+        if self.cover:
+            # Watch the parked car from above while hidden.
+            self.camera.setPos(x-.55*sin(self.yaw),-y-.55*cos(self.yaw),land(x,y)+5.5)
+        if not self.fly and not self.catview and not self.cover:
             # Orbit a point at shoulder height, keeping YK below the horizon.
             angle=math.radians(min(6,self.pitch)-11)
             z=floor_height(x,y)+.56+self.alt
@@ -3367,7 +3521,7 @@ class Walk(ShowBase):
                 if roof>=h and self.alt>2:break
                 self.camera.setPos(a,-b,h)
         self.sky.setPos(self.camera.getPos());self.clouds.setH(self.kitty.t*.36)
-        self.camera.setHpr(-math.degrees(self.yaw),self.pitch,0)
+        self.camera.setHpr(-math.degrees(self.yaw),-83 if self.cover else self.pitch,0)
         self.dot.setPos(.00059*(x-self.origin[0]),0,-.00059*(y-self.origin[1]));self.dot.setR(math.degrees(self.yaw if self.fly else self.facing))
         streets=sorted((dist(x,y,s),s[5]) for s in named(x,y))
         names=list(dict.fromkeys(n for d,n in streets if d<7)) or [streets[0][1]]
@@ -3398,7 +3552,13 @@ class Walk(ShowBase):
             if forward<0:continue
             close.append((distance+2*abs(dx*cos(self.yaw)+dy*sin(self.yaw)),name,distance))
         self.nearest.show()
-        if close:
+        choice=self.nearby_action()
+        if choice:
+            key='X' if self.pad.slot is not None else 'E'
+            self.nearest.setText('  '+('Hidden   ' if self.cover else '')+key+'   '+choice[1]+'  ')
+        elif self.pose or self.sneaking or self.call_time:
+            self.nearest.setText('  '+('Meow!' if self.call_time else 'Sneaking' if self.sneaking else 'Grooming' if self.pose=='groom' else 'Sitting')+'  ')
+        elif close:
             _,name,distance=min(close)
             self.nearest.setText(f'  {name}   /   {distance:.0f} m  ')
         else:self.nearest.setText('')
