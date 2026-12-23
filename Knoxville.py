@@ -36,7 +36,34 @@ def land(x,y):
     i=int(a)+500*int(b);a%=1;b%=1
     return (dem[i]*(1-a)+dem[i+1]*a)*(1-b)+(dem[i+500]*(1-a)+dem[i+501]*a)*b
 scene_root: NodePath
-lighting=0
+# One in-game minute per two seconds of active play.
+DAY_MINUTES=48
+START_TIME=8*60
+active_lights=set()
+
+def clock_text(minutes):
+    hour,minute=divmod(int(minutes)%1440,60)
+    return f'{hour%12 or 12}:{minute:02}'
+
+def timed_light(node,group):
+    node.setName('clock-light-'+str(group))
+    if group not in active_lights:node.hide()
+
+def light_groups(hour):
+    # Group 0 is public lighting. A few homes keep a light on overnight.
+    groups={0} if hour>=18.5 or hour<6.5 else set()
+    for group in range(1,9):
+        if 17.8+.23*group<=hour<21+.42*group or (hour<.5 and group==8):
+            groups.add(group)
+        if (group==7 and hour<6.5) or (group%2 and 5+.14*group<=hour<7.1):
+            groups.add(group)
+    # Low beams cover both twilight transitions, including early dusk.
+    if hour>=17 or hour<7.5:groups.add(9)
+    return groups
+
+def advance_minutes(minutes,seconds):
+    return (minutes+seconds*24/DAY_MINUTES)%1440
+
 from functools import lru_cache
 @lru_cache(maxsize=4096)
 def shade_rgb(c,l):
@@ -53,10 +80,7 @@ class Mesh:
         self.n=0
     def face(self,c,*points,l=1):
         rgb=shade_rgb(c,l)
-        lit=lighting and c in ('456478','355467','394f5e','344650','3a5264','fff4ad','fff4d6')
-        if lit and (c in ('fff4ad','fff4d6') or int(sum(points[0][:2]))%3):
-            rgb=[1,.88,.59]
-        if lighting==2 and lit and rgb==[1,.88,.59]:
+        if c in ('456478','355467','394f5e','344650','3a5264','fff4ad','fff4d6'):
             self.glow.append((c,points))
         for x,y,h in points:
             self.pos.addData3(x,-y,h); self.col.addData4(*rgb,1)
@@ -67,9 +91,21 @@ class Mesh:
         n=GeomNode('district');n.addGeom(g)
         p=scene_root.attachNewNode(n);p.setTwoSided(True)
         if self.glow:
-            lights=Mesh()
-            for c,points in self.glow:lights.face('ffe8a7' if c in ('fff4ad','fff4d6') else 'e7b572',*points)
-            overlay=lights.finish();overlay.reparentTo(p);overlay.setColorScaleOff(1);overlay.setDepthOffset(1)
+            layers={}
+            # Every house has a stable schedule across tile loads.
+            x,y,_=self.glow[0][1][0]
+            schedule=(round(x*13)+round(y*31))%10
+            for c,points in self.glow:
+                group=0
+                if c=='456478':
+                    if schedule>=8 or int(sum(points[0][:2]))%3==0:continue
+                    group=schedule+1
+                if group not in layers:layers[group]=Mesh()
+                layers[group].face('ffe8a7' if c in ('fff4ad','fff4d6') else 'e7b572',*points)
+            for group,lights in layers.items():
+                overlay=lights.finish();overlay.reparentTo(p)
+                overlay.setColorScaleOff(1);overlay.setDepthOffset(1)
+                timed_light(overlay,group)
         for x,y,z,heading,name,width,height,c in self.signs:
             label=TextNode('sign');label.setAlign(TextNode.ACenter);label.setText(name)
             label.setTextColor(*(int(c[j:j+2],16)/255 for j in (0,2,4)),1)
@@ -362,21 +398,6 @@ def bank():
 
 import time,threading,urllib.request
 from datetime import datetime,timezone,timedelta
-try:
-    from zoneinfo import ZoneInfo
-    CENTRAL=ZoneInfo('America/Chicago')
-except (ImportError,KeyError):
-    CENTRAL=None
-
-def local_clock(now):
-    if CENTRAL:return now.astimezone(CENTRAL)
-    # Windows installations without IANA tzdata. Current US DST rules.
-    def sunday(month,day,hour):
-        base=datetime(now.year,month,day,hour,tzinfo=timezone.utc)
-        return base+timedelta(days=(6-base.weekday())%7)
-    summer=sunday(3,8,8)<=now<sunday(11,1,7)
-    return now.astimezone(timezone(timedelta(hours=-5 if summer else -6)))
-
 def read_temperature(payload):
     p=payload['properties'];temp=p['temperature']
     value=temp['value']
@@ -408,7 +429,7 @@ class StreetClock:
                 self.sample=read_temperature(json.load(f))
         except (OSError,ValueError,TypeError,KeyError):
             pass
-    def update(self,x,y):
+    def update(self,x,y,minutes=START_TIME):
         visible=hypot(x-bx,y-by)<230
         for _,node in self.faces:
             if visible:node.show()
@@ -418,8 +439,8 @@ class StreetClock:
         if not check and tick>=self.next_request:
             self.next_request=tick+600
             threading.Thread(target=self.refresh,daemon=True).start()
-        now=datetime.now(timezone.utc);local=local_clock(now)
-        msg=f'{local.hour%12 or 12}:{local.minute:02}'
+        now=datetime.now(timezone.utc)
+        msg=clock_text(minutes)
         sample=self.sample
         if sample and -60<=(now-sample[0]).total_seconds()<7200 and int((tick-self.origin)/5)%2:
             msg=f'{sample[1]}°F'
@@ -1296,6 +1317,38 @@ def car_deck(car,x,y,margin=0):
     z,p,q=parked_plane(car.x,car.y,C,S)
     return z+p*u+q*v+.91+.63*clamp(min((1.32-u)/.73,(u+1.65)/.58),0,1)
 
+def road_lights(parent):
+    # Only occupied road cars use running lights. Local +X follows the vehicle.
+    lamps=parent.attachNewNode('running lights')
+    lamps.setColorScaleOff(2)
+    lenses=Mesh()
+    pool=Mesh()
+    for side in (-1,1):
+        for x,y,z,w,h,color in ((2.158,side*.59,.64,.215,.09,'fff9dd'),
+                                (-2.157,side*.57,.675,.23,.08,'cb261c')):
+            lenses.face(color,(x,y-w,z-h),(x,y+w,z-h),(x,y+w,z+h),(x,y-w,z+h))
+        # Low, feathered pools rotate and pitch with the car, avoiding dynamic
+        # scene lights on every building. Rear brake lenses remain separate.
+        rows=[(2.24,.27,0),(2.95,.53,.32),(4.6,.93,.26),
+              (6.8,1.38,.16),(9.4,1.83,.075),(12.4,2.24,0)]
+        for i,(x,width,alpha) in enumerate(rows):
+            for j in range(9):
+                v=(j-4)/4
+                pool.pos.addData3(x,side*(.59+.032*(x-2))+v*width,.048)
+                pool.col.addData4(1,.91,.59,alpha*(1-v*v)**2)
+                n=pool.n
+                if i and j:
+                    pool.tri.addVertices(n-10,n-9,n)
+                    pool.tri.addVertices(n-10,n,n-1)
+                pool.n+=1
+    lenses.finish().reparentTo(lamps)
+    beam=pool.finish()
+    beam.reparentTo(lamps)
+    beam.setTransparency(True)
+    beam.setDepthWrite(False)
+    timed_light(lamps,9)
+    return lamps
+
 class Driver:
     def __init__(self,route,d,paint,speed):
         self.route=self.spawn_route=route;self.d=d;self.cruise=speed
@@ -1303,6 +1356,7 @@ class Driver:
         self.speed=0.;self.pause=0.;self.held=None;self.release=0
         self.node=car_model(paint);self.x,self.y,self.t=route.pose(d)
         vehicle_pose(self.node,self.x,self.y,self.t)
+        self.lamps=road_lights(self.node)
         self.brakes=self.node.attachNewNode('brake lights')
         global mesh
         prev=mesh;mesh=Mesh()
@@ -1358,7 +1412,7 @@ class Driver:
 
 class Traffic:
     def __init__(self):
-        self.cars=[];self.locks={};self.enabled=True
+        self.cars=[];self.locks={};self.enabled=True;self.target=18;self.review=0
         self.rng=random.Random(430 if check else None);self.last=None
         self.colors=['416b97','b43636','f0e7cf','497769','d58b36','a9b7bb','47485c','793e53']
     def toggle(self):
@@ -1369,22 +1423,26 @@ class Traffic:
         self.last=None
     def update(self,x,y,dt,fly):
         if not self.enabled:return
-        if self.last is None or hypot(x-self.last[0],y-self.last[1])>65:
+        self.review-=dt
+        if self.last is None or hypot(x-self.last[0],y-self.last[1])>65 or self.review<=0:
+            self.review=6
+
             fresh=self.last is None or math.dist(self.last,(x,y))>250
             self.last=(x,y)
             for car in self.cars[:]:
-                if hypot(car.x-x,car.y-y)>460:
+                distance=hypot(car.x-x,car.y-y)
+                if distance>460 or (len(self.cars)>self.target and distance>235):
                     car.node.removeNode();self.cars.remove(car)
                     self.locks.pop(car.held,None)
             choices=[]
-            for loop in routes:
+            for loop in (routes if len(self.cars)<self.target else ()):
                 for j in range(0,int(loop.length),80):
                     a,b=loop.at(j)
                     distance=hypot(x-a,y-b)
                     if (20 if fresh else 130)<distance<325:choices.append((distance,j,loop))
             choices.sort(key=lambda v:v[0])
             for _,d,loop in choices:
-                if len(self.cars)>=18:break
+                if len(self.cars)>=self.target:break
                 if min(abs((s-d+loop.length/2)%loop.length-loop.length/2) for s,_ in loop.stops)<15:continue
                 a,b,_=loop.pose(d)
                 if any(hypot(car.x-a,car.y-b)<54 for car in self.cars):continue
@@ -1433,7 +1491,8 @@ def grounds(key):
     for detail in details[key]:
         yield
         if detail[0]!="car":street_detail(*detail)
-    if lighting==2:
+    halos=None
+    if any(row[0]=='lamp' for row in details[key]):
         # Soft gradients on paving below the lanterns.
         from panda3d.core import TransparencyAttrib
         halos=Mesh()
@@ -1452,9 +1511,10 @@ def grounds(key):
         if kind=='car':
             car=car_model(args[1]);car.reparentTo(root)
             vehicle_pose(car,x,y,args[0])
-    if lighting==2 and halos.n:
+    if halos and halos.n:
         glow=halos.finish();glow.reparentTo(root);glow.setTransparency(TransparencyAttrib.MAlpha)
         glow.setDepthWrite(False);glow.setColorScaleOff(1)
+        timed_light(glow,0)
     for i in houses_by[key]:
         yield
         x,y=homes[i][:2]
@@ -1689,16 +1749,16 @@ def landscape():
     label=TextNode('sign');label.setText('KNOXVILLE\nWATER WORKS');label.setAlign(TextNode.ACenter)
     node=scene_root.attachNewNode(label);node.setPos(-8.85,-165,land(-9,165)+1.35);node.setH(90);node.setScale(.44)
     mesh.finish();mesh=Mesh()
-def sky(mode):
+def sky():
     global mesh
     mesh=Mesh()
     def pt(i,z):
         radius=math.sqrt(650**2-z*z)
         return radius*cos(i*pi/32),radius*sin(i*pi/32),z
     levels=[(-645,'ffeada'),(-12,'ffeada'),(35,'ffe7c4'),(118,'91d9fa'),(270,'499ee8'),(490,'4277d7'),(650,'36499b')]
-    if mode:
-        colors=['ffb086','ffb086','ff956a','c87683','7364a0','413e81','31366b'] if mode==1 else ['364369','364369','263964','152645','101d39','09112d','060c22']
-        levels=[(z,c) for (z,_),c in zip(levels,colors)]
+    palettes=[[c for _,c in levels],
+              ['ffb086','ffb086','ff956a','c87683','7364a0','413e81','31366b'],
+              ['364369','364369','263964','152645','101d39','09112d','060c22']]
     for (a,c),(b,d) in zip(levels,levels[1:]):
         for i in range(64):
             for j,z,col in [(i,a,c),(i+1,a,c),(i+1,b,d),(i,b,d)]:
@@ -1706,6 +1766,16 @@ def sky(mode):
                 mesh.col.addData4(*(int(col[k:k+2],16)/255 for k in (0,2,4)),1)
             n=mesh.n;mesh.tri.addVertices(n,n+1,n+2);mesh.tri.addVertices(n,n+2,n+3);mesh.n+=4
     root=mesh.finish();root.setFogOff();root.setBin('background',0);root.setDepthWrite(False)
+    # Keep the geometry and update only the seven gradient bands.
+    dome=root.node().modifyGeom(0).modifyVertexData()
+    colors=[[shade_rgb(c,1) for c in row] for row in palettes]
+    def gradient(weights):
+        bands=[tuple(sum(w*row[i][k] for w,row in zip(weights,colors)) for k in range(3))
+               for i in range(7)]
+        writer=GeomVertexWriter(dome,'color')
+        for i in range(6):
+            for j in range(64):
+                for index in (i,i,i+1,i+1):writer.setData4(*bands[index],1)
     rng=random.Random(51);mesh=Mesh()
     for i in range(42):
         a=rng.random()*2*pi
@@ -1715,17 +1785,18 @@ def sky(mode):
             round_shape(x+j*11*sin(a),y-j*11*cos(a),[(z-4,0),(z,15),(z+h*.55,13),(z+h,6),(z+h+1,0)],'fff8f4',10)
     clouds=mesh.finish();clouds.reparentTo(root);clouds.setBin('background',1);clouds.setDepthWrite(True)
     root.setColorScaleOff(1)
-    if mode==1:clouds.setColorScale(1,.65,.59,1,2)
-    if mode==2:
-        clouds.setColorScale(.115,.165,.26,1,2)
-        mesh=Mesh()
-        for j in range(630):
-            a=rng.random()*2*pi;v=rng.uniform(.07,1.53)
-            x,y,z=550*cos(a)*cos(v),550*sin(a)*cos(v),550*sin(v)
-            r=rng.uniform(.35,1.15)
-            mesh.face('fff9da',(x+r*sin(a),y+r*cos(a),z-r),(x-r*sin(a),y-r*cos(a),z-r),(x,y,z+r))
-        stars=mesh.finish();stars.reparentTo(root);stars.setBin('background',1)
-    return root,clouds
+    mesh=Mesh()
+    for j in range(630):
+        a=rng.random()*2*pi;v=rng.uniform(.07,1.53)
+        x,y,z=550*cos(a)*cos(v),550*sin(a)*cos(v),550*sin(v)
+        r=rng.uniform(.35,1.15)
+        mesh.face('fff9da',(x+r*sin(a),y-r*cos(a),z-r),(x-r*sin(a),y+r*cos(a),z-r),(x,y,z+r))
+    # A pale moon above the southern horizon, behind the cloud layer.
+    round_shape(105,485,[(175+25*sin(i*pi/16),25*cos(i*pi/16)) for i in range(-8,9)],'ffefd3',32)
+    stars=mesh.finish();stars.reparentTo(root);stars.setBin('background',1)
+    stars.setTransparency(True);stars.setDepthWrite(False);stars.hide()
+    clouds.setBin('background',2)
+    return root,clouds,stars,gradient
 
 # Wildlife uses a fixed pool. Each mammal gets a checked lane from cover to lawn.
 habitats=defaultdict(list)
@@ -2269,6 +2340,7 @@ class Walk(ShowBase):
         self.visited=set()
         self.explored=set()
         self.safe_pos=(0,0)
+        self.minutes=START_TIME
         self.save_timer=0
         self.reset_timer=0
         self.gate_time=0
@@ -2288,6 +2360,8 @@ class Walk(ShowBase):
             if not all(isinstance(data[k],list) for k in ('visited','tiles')):raise ValueError
             visits=set(data['visited']) & self.stop_keys
             tiles=set(data['tiles']) & CITY_TILES
+            minutes=data.get('minutes',START_TIME)
+            if type(minutes) in (float,int) and 0<=minutes<1440:self.minutes=minutes
             self.stage=stage if self.story else 0
             self.visited,self.explored=visits,tiles
             if self.allowed(x,y) and not blocked(x,y) and not on_fence(x,y):
@@ -2301,7 +2375,7 @@ class Walk(ShowBase):
 
     def save_slot(self):
         if not self.can_save:return
-        data=dict(version=2,stage=self.stage,position=self.safe_pos,
+        data=dict(version=2,minutes=self.minutes,stage=self.stage,position=self.safe_pos,
                   visited=sorted(self.visited),tiles=sorted(self.explored))
         try:
             self.save_dir.mkdir(parents=True,exist_ok=True)
@@ -2364,6 +2438,7 @@ class Walk(ShowBase):
                 return
             self.reset_timer=0
             self.stage=0
+            self.minutes=START_TIME
             self.visited.clear()
             self.explored.clear()
             self.reset()
@@ -2385,7 +2460,7 @@ class Walk(ShowBase):
         label+=f'\nBusinesses {shops}/{len(self.shop_keys)}'
         if DEV_TERRITORY_KEYS:
             label+='\nF6 mode'+('   F7 open   F8 reset' if self.story else '')
-        label+='\nM  City map'
+        label+='\n'+clock_text(self.minutes)+(' AM' if self.minutes<720 else ' PM')+'    M  City map'
         if not self.can_save:label+='\nSave unreadable - read only'
         elif self.gate_time:label+='\n'+self.gate_message
         if self.gate_label.getText()!=label:self.gate_label.setText(label)
@@ -2407,11 +2482,12 @@ class Walk(ShowBase):
         self.camLens.setFov(84);self.camLens.setNearFar(.09,900)
         fog=Fog('haze');fog.setColor(.71,.86,.97);fog.setExpDensity(.0032);self.render.setFog(fog)
         landscape()
-        self.haze=fog;self.mode=0;self.sky,self.clouds=sky(0);self.kitty=Kitty();self.catview=False
+        self.haze=fog;self.mode=0;self.minutes=START_TIME;self.last_sky=None
+        self.sky,self.clouds,self.stars,self.gradient=sky();self.kitty=Kitty();self.catview=False
         self.speedway=Speedway()
         self.wildlife=Wildlife();self.accept("f4",self.wildlife.toggle)
         self.hud=OnscreenText(parent=self.a2dTopLeft,pos=(.05,-.09),scale=.051,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87),mayChange=True)
-        self.help=OnscreenText(parent=self.a2dBottomLeft,text=' WASD move   Shift run    Space jump/hold to climb  Mouse orbit    Tab cursor    T traffic   H hazard   F3 fps  F4 wildlife  L lighting   B directory   1 track   2 square   3 gym   4 bank    F fly    E/Q height    R reset    Y kitty cam    Esc exit ',pos=(.04,.055),scale=.026,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87))
+        self.help=OnscreenText(parent=self.a2dBottomLeft,text=' WASD move   Shift run    Space jump/hold to climb  Mouse orbit    Tab cursor    T traffic   H hazard   F3 fps  F4 wildlife  L skip time   B directory   1 track   2 square   3 gym   4 bank    F fly    E/Q height    R reset    Y kitty cam    Esc exit ',pos=(.04,.055),scale=.026,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87))
         self.keys=set();self.last=None
         from panda3d.core import KeyboardButton
         self.buttons={c:KeyboardButton.asciiKey(c) for c in 'wasdeq'}
@@ -2536,20 +2612,45 @@ class Walk(ShowBase):
         self.showfps=not self.showfps
         self.setFrameRateMeter(self.showfps)
     def light(self):
-        if self.atlas is not None:return
-        if self.directory:return
-        self.mode=(self.mode+1)%3
-        self.sky.removeNode()
-        self.sky,self.clouds=sky(self.mode)
-        self.haze.setColor(*[(.71,.86,.97),(.96,.61,.48),(.13,.18,.31)][self.mode])
-        self.render.setColorScale(*[(1,1,1),(.94,.70,.61),(.29,.37,.60)][self.mode],1)
+        if not self.playing or self.atlas is not None or self.directory or self.gameover:return
+        # Development shortcut: dusk, night, morning.
+        self.minutes=next((m for m in (480,1110,1320) if m>self.minutes),480)
+        self.update_day(0)
+
+    def update_day(self,seconds):
+        self.minutes=advance_minutes(self.minutes,seconds)
+        stamp=int(self.minutes*4)
+        if stamp==self.last_sky:return
+        self.last_sky=stamp
+        hour=self.minutes/60
+        target=24 if 7<=hour<9 or 16<=hour<18 else 5 if hour>=23 or hour<5 else 11 if hour<7 or hour>=20 else 18
+        if self.traffic.target!=target:
+            self.traffic.target=target
+            self.traffic.review=0
+        groups=light_groups(hour)
+        for group in groups^active_lights:
+            for node in self.render.findAllMatches('**/clock-light-'+str(group)):
+                if group in groups:node.show()
+                else:node.hide()
+        active_lights.clear();active_lights.update(groups)
+        # Interpolate through the twilight palette in both directions.
+        day=clamp(min(hour-6,18.5-hour)/1.5,0,1)
+        night=clamp(max(6-hour,hour-18.5)/1.5,0,1)
+        weights=(day,1-day-night,night)
+        self.mode=2 if night>=.55 else 0 if day>=.55 else 1
+        if getattr(self,'sky_weights',None)==weights:return
+        self.sky_weights=weights
+        def mix(*colors):
+            return tuple(sum(w*v for w,v in zip(weights,channel)) for channel in zip(*colors))
+        self.gradient(weights)
+        self.haze.setColor(*mix((.71,.86,.97),(.96,.61,.48),(.13,.18,.31)))
+        self.render.setColorScale(*mix((1,1,1),(.94,.70,.61),(.29,.37,.60)),1)
         self.kitty.body.setColorScaleOff(1)
-        for key in list(loaded):
-            loaded.pop(key).removeNode()
-        for job in list(pending):cancel_job(job)
-        global lighting
-        lighting=self.mode
-        stream(self.x,self.y)
+        self.clouds.setColorScale(*mix((1,1,1),(1,.65,.59),(.115,.165,.26)),1,2)
+        if night:
+            self.stars.show();self.stars.setColorScale(1,1,1,night,2)
+        else:self.stars.hide()
+
     def change_map_scale(self):
         if self.atlas is None or not self.bounds:return
         self.atlas.removeNode()
@@ -2864,7 +2965,8 @@ class Walk(ShowBase):
         if not self.playing:
             self.load_slot()
             self.playing=True
-        dt=min(.08,ClockObject.getGlobalClock().getDt())
+        elapsed=ClockObject.getGlobalClock().getDt()
+        dt=min(.08,elapsed)
         if not check:
             m=self.mouseWatcherNode
             self.read_keys(m)
@@ -2876,10 +2978,11 @@ class Walk(ShowBase):
                 self.centered=self.win.movePointer(0,cx,cy)
             else:
                 self.centered=False
-        self.advance(dt)
+        self.advance(dt,elapsed)
         return task.cont
-    def advance(self,dt):
+    def advance(self,dt,elapsed=None):
         if self.atlas is not None or self.directory or self.gameover:return
+        self.update_day(dt if elapsed is None else elapsed)
         k=self.keys.__contains__
         self.yaw+=(k('arrow_right')-k('arrow_left'))*dt*1.95
         self.pitch=clamp(self.pitch+(k('arrow_up')-k('arrow_down'))*dt*68,-87,87)
@@ -2975,7 +3078,7 @@ class Walk(ShowBase):
         self.meter.draw(self.stamina,self.sprinting,self.fly)
 
         stream(x,y)
-        self.bankclock.update(x,y)
+        self.bankclock.update(x,y,self.minutes)
         self.speedway.update(x,y,dt)
         self.check_traffic(dt);x,y=self.x,self.y
         health=''
@@ -3094,6 +3197,21 @@ if __name__=='__main__':
         app.mode=0;wild.update(app,.01)
         assert not any(a.kind=='firefly' and a.site for a in wild.animals)
         print('Wildlife escape, return, lighting and toggle passed')
+        assert advance_minutes(480,120)==540 and advance_minutes(480,48*60)==480
+        assert advance_minutes(1439,2)==0 and clock_text(0)=='12:00'
+        assert clock_text(780)=='1:00'
+        app.minutes=START_TIME
+        app.update_day(0);assert app.traffic.target==24
+        app.update_day(15*120);assert app.mode==2 and app.traffic.target==5
+        assert active_lights==light_groups(23)
+        app.save_slot();app.load_slot();assert app.minutes==1380
+        app.minutes=START_TIME;app.update_day(0)
+        assert not active_lights
+        for hour,on in [(17,True),(23,True),(6,True),(7.5,False),(8,False)]:
+            app.minutes=hour*60
+            app.update_day(0)
+            assert all(car.lamps.isHidden()!=on for car in app.traffic.cars)
+        print('Clock, rush hours, vehicle lights and persistence passed')
         app.travel(2);app.advance(.05)
         assert any(a.site and a.kind=='bird' for a in wild.animals)
         app.travel(1);app.advance(0)
@@ -3384,6 +3502,7 @@ if __name__=='__main__':
         app.light();app.advance(0);assert app.mode==0
         app.travel(next(i for i,p in enumerate(app.stops) if p[2]==BANK))
         app.bankclock.origin=time.monotonic();app.advance(.01);shot('bank')
+        assert app.bankclock.text==clock_text(app.minutes)
         app.bankclock.sample=(datetime.now(timezone.utc),55)
         app.bankclock.origin=time.monotonic()-5.1
         app.advance(.01);assert app.bankclock.text=='55°F';shot('temp')
