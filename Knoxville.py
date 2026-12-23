@@ -2318,7 +2318,127 @@ def stop_id(stop):
     x,y,name,_=stop
     return f'{name}@{x},{y}'
 
+# Windows XInput is optional. Keyboard/mouse remain available on all platforms.
+import ctypes
+
+class PadState(ctypes.Structure):
+    _fields_=[('packet',ctypes.c_uint32),('buttons',ctypes.c_uint16),
+              ('lt',ctypes.c_uint8),('rt',ctypes.c_uint8),
+              ('lx',ctypes.c_int16),('ly',ctypes.c_int16),
+              ('rx',ctypes.c_int16),('ry',ctypes.c_int16)]
+
+def stick(x,y,dead):
+    length=hypot(x,y)
+    if length<=dead:return 0.,0.
+    amount=min(1.,(length-dead)/(32767-dead))
+    return x*amount/length,y*amount/length
+
+class XboxPad:
+    A,B,X,Y=0x1000,0x2000,0x4000,0x8000
+    MENU,VIEW,LB,RB=16,32,256,512
+    UP,DOWN,LEFT,RIGHT=1,2,4,8
+    def __init__(self):
+        self.read=None
+        self.slot=None
+        self.retry=0.
+        self.previous=None
+        self.neutral()
+        if sys.platform!='win32' or check:return
+        for dll in ('xinput1_4.dll','xinput1_3.dll','xinput9_1_0.dll'):
+            try:
+                api=ctypes.WinDLL(dll,winmode=0x800)  # System32
+                self.read=api.XInputGetState
+                self.read.argtypes=[ctypes.c_uint32,ctypes.POINTER(PadState)]
+                self.read.restype=ctypes.c_uint32
+                break
+            except (OSError,AttributeError):continue
+
+    def neutral(self):
+        self.move=self.look=(0.,0.)
+        self.held=self.pressed=0
+        self.run=False
+        self.previous=None
+
+    def sample(self,state):
+        self.move=stick(state.lx,state.ly,7849)
+        self.look=stick(state.rx,state.ry,8689)
+        self.run=state.rt>40
+        self.held=state.buttons
+        self.pressed=0 if self.previous is None else self.held & ~self.previous
+        self.previous=self.held
+
+    def poll(self,focused):
+        if not self.read or not focused:
+            self.neutral()
+            return
+        now=time.monotonic()
+        if self.slot is None and now<self.retry:return
+        state=PadState()
+        for slot in (range(4) if self.slot is None else (self.slot,)):
+            if self.read(slot,ctypes.byref(state))==0:
+                self.slot=slot
+                self.sample(state)
+                return
+        self.slot=None
+        self.retry=now+1
+        self.neutral()
+
 class Walk(ShowBase):
+    def poll_pad(self,task):
+        p=self.pad
+        old=p.slot
+        p.poll(self.win.getProperties().getForeground())
+        if old!=p.slot:
+            self.help.setText(self.pad_help if p.slot is not None else self.key_help)
+            if self.playing:self.notice('Xbox connected' if p.slot is not None else 'Xbox disconnected')
+        self.pad_actions()
+        return task.cont
+
+    def pad_actions(self):
+        p=self.pad
+        hit=p.pressed
+        if self.taskMgr.hasTaskNamed('title-intro'):
+            intro=getattr(self,'title_intro',None)
+            if intro and hit & (p.A|p.MENU):
+                if intro.menu:intro.start()
+                else:intro.show_menu()
+            return
+        if not self.playing or not hit:return
+        if self.atlas is not None:
+            if hit & (p.B|p.VIEW):self.city_map()
+            elif hit & (p.X|p.A):self.change_map_scale()
+            return
+        if self.directory:
+            if hit & (p.B|p.MENU):self.directory_toggle()
+            elif hit & p.A:self.go()
+            else:
+                for button,step in ((p.UP,-1),(p.DOWN,1),(p.LEFT,-10),(p.RIGHT,10)):
+                    if hit & button:
+                        self.select(step)
+                        break
+            return
+        if self.gameover:
+            if hit & p.A:self.traffic_mode()
+            return
+        if hit & p.VIEW:self.city_map()
+        elif hit & p.MENU:self.directory_toggle()
+        elif hit & p.Y:self.cat_cam()
+        elif hit & p.UP:self.toggle()
+        elif hit & p.DOWN:self.light()
+        elif DEV_TERRITORY_KEYS and hit & p.LEFT:self.dev_gate('f6')
+        elif DEV_TERRITORY_KEYS and hit & p.RIGHT:self.dev_gate('f7')
+        elif hit & p.A:self.jump()
+
+    def held_pad(self):
+        p=self.pad
+        if self.directory or self.atlas is not None or self.gameover:return
+        if p.run:self.keys.add('shift')
+        if p.held & p.A:self.keys.add('space')
+        if self.fly:
+            if p.held & p.RB:self.keys.add('e')
+            if p.held & p.LB:self.keys.add('q')
+
+
     @property
     def bounds(self):
         return TERRITORIES[self.stage][1] if self.story else None
@@ -2488,6 +2608,11 @@ class Walk(ShowBase):
         self.wildlife=Wildlife();self.accept("f4",self.wildlife.toggle)
         self.hud=OnscreenText(parent=self.a2dTopLeft,pos=(.05,-.09),scale=.051,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87),mayChange=True)
         self.help=OnscreenText(parent=self.a2dBottomLeft,text=' WASD move   Shift run    Space jump/hold to climb  Mouse orbit    Tab cursor    T traffic   H hazard   F3 fps  F4 wildlife  L skip time   B directory   1 track   2 square   3 gym   4 bank    F fly    E/Q height    R reset    Y kitty cam    Esc exit ',pos=(.04,.055),scale=.026,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87))
+        self.pad=XboxPad()
+        self.key_help=self.help.getText()
+        self.pad_help=(' Xbox   LS move   RS look   RT run   A jump/climb   Y view   View map   Menu destinations'
+                       '   D-pad: Up fly   Down time   Left mode   Right chapter   LB/RB descend/ascend ')
+        if self.pad.read:self.taskMgr.add(self.poll_pad,'xbox-input',sort=-1)
         self.keys=set();self.last=None
         from panda3d.core import KeyboardButton
         self.buttons={c:KeyboardButton.asciiKey(c) for c in 'wasdeq'}
@@ -2821,9 +2946,9 @@ class Walk(ShowBase):
             text_at(-.76,-.89,'Current border',.041,gold)
             text_at(-.36,-.89,'Next chapter',.041,mint)
         if self.bounds:
-            text_at(.46,-.79,'Z   Whole city' if local_view else 'Z   Fit territory',.043,mint)
+            text_at(.46,-.79,('X' if self.pad.slot is not None else 'Z')+('   Whole city' if local_view else '   Fit territory'),.043,mint)
         text_at(-.41,.87,f'Grid  {grid} m',.036,dim)
-        text_at(.46,-.89,'M  /  Esc    Close map',.043,gold)
+        text_at(.46,-.89,'B  /  View    Close map' if self.pad.slot is not None else 'M  /  Esc    Close map',.043,gold)
 
     def close_or_exit(self):
         if self.atlas is not None:return self.city_map()
@@ -2844,7 +2969,8 @@ class Walk(ShowBase):
         rows=['   KNOXVILLE    /    DESTINATIONS                     '+str(1+start//10)+' / '+str(math.ceil(len(self.stops)/10))+'   ','']
         for i,(a,b,n,biz) in enumerate(self.stops[start:start+10],start):
             rows.append(('   >   ' if i==self.selection else '        ')+('LOCKED     ' if not self.allowed(a,b) else 'Visited      ' if stop_id(self.stops[i]) in self.visited else 'Business    ' if biz else 'Place         ')+n[:49]+f'    {hypot(self.x-a,self.y-b)/1000:.1f} km   ')
-        rows+=['','   Up / Down select     Left / Right page     Enter visit     B close   ']
+        hint='D-pad select/page     A visit     B close' if self.pad.slot is not None else 'Up / Down select     Left / Right page     Enter visit     B close'
+        rows+=['','   '+hint+'   ']
         self.panel.setText('\n'.join(rows))
     def go(self):
         if self.directory:self.travel(self.selection)
@@ -2978,12 +3104,16 @@ class Walk(ShowBase):
                 self.centered=self.win.movePointer(0,cx,cy)
             else:
                 self.centered=False
+        self.held_pad()
         self.advance(dt,elapsed)
         return task.cont
     def advance(self,dt,elapsed=None):
         if self.atlas is not None or self.directory or self.gameover:return
         self.update_day(dt if elapsed is None else elapsed)
         k=self.keys.__contains__
+        pan,tilt=self.pad.look
+        self.yaw+=pan*(.65+1.95*abs(pan))*dt
+        self.pitch+=tilt*(32+60*abs(tilt))*dt
         self.yaw+=(k('arrow_right')-k('arrow_left'))*dt*1.95
         self.pitch=clamp(self.pitch+(k('arrow_up')-k('arrow_down'))*dt*68,-87,87)
         if not self.fly and not self.catview:self.pitch=clamp(self.pitch,-66,36)
@@ -3007,6 +3137,7 @@ class Walk(ShowBase):
         nearby_cars=[c for c in self.traffic.cars if abs(c.x-self.x)<5 and abs(c.y-self.y)<5]
         oldx,oldy=self.x,self.y
         u=k('d')-k('a');v=k('w')-k('s')
+        if not (u or v):u,v=self.pad.move
         heading=self.yaw
         boost=self.stamina.sprint_time(dt,k('shift') and (u or v) and not self.fly)
         speed=(18*dt*(2.4 if k('shift') else 1) if self.fly else 3.7*(dt+1.4*boost))/max(1,hypot(u,v))
@@ -3212,6 +3343,29 @@ if __name__=='__main__':
             app.update_day(0)
             assert all(car.lamps.isHidden()!=on for car in app.traffic.cars)
         print('Clock, rush hours, vehicle lights and persistence passed')
+        assert ctypes.sizeof(PadState)==16
+        p=app.pad
+        p.sample(PadState(lx=100,ry=-100,rt=255))
+        app.held_pad()
+        assert p.move==p.look==(0,0) and 'shift' in app.keys
+        p.sample(PadState(ly=18000,rx=22000,rt=255))
+        assert 0<p.move[1]<1 and p.look[0]>0
+        app.fly=True;app.alt=15
+        app.advance(.025)
+        assert app.yaw>pi+.30 and hypot(app.x,app.y)>.2
+        app.keys.clear();app.reset()
+        p.sample(PadState(buttons=p.A))
+        app.pad_actions();app.held_pad()
+        assert not app.grounded and 'space' in app.keys
+        p.sample(PadState(buttons=p.A))
+        assert not p.pressed
+        app.keys.clear();app.reset()
+        for button in (p.VIEW,p.X,p.B,p.MENU,p.DOWN,p.B):
+            p.sample(PadState(buttons=button));app.pad_actions()
+        assert app.selection==1 and not app.directory and app.atlas is None
+        app.selection=0
+        p.neutral()
+        print('Xbox movement, camera, jump, map and directory passed')
         app.travel(2);app.advance(.05)
         assert any(a.site and a.kind=='bird' for a in wild.animals)
         app.travel(1);app.advance(0)
