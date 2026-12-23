@@ -10,6 +10,8 @@ Buildings use simplified footprints. Road-facing edges are trimmed for lane clea
 Additional building outlines from OpenStreetMap. Facades, paths and lot details are illustrative.
 """
 import sys, math, random, json, base64, zlib
+from pathlib import Path
+import tempfile
 from math import sin, cos, pi, hypot
 from panda3d.core import (loadPrcFileData,Geom, GeomNode, GeomTriangles,
  GeomVertexData, GeomVertexFormat, GeomVertexWriter, Fog, TextNode, ClockObject,
@@ -2177,15 +2179,44 @@ class SprintMeter:
         if self.value.getText()!=value:self.value.setText(value)
 
 # Prototype gates. Each row adds territory to the previous one.
-# Name, inclusive west/north/east/south in map metres, milestone to advance.
+# Street-aligned outlines in local metres, x east and y south.
 DEV_TERRITORY_KEYS=True
 TERRITORIES=(
-    ('Home Turf',(-115,-112,118,121),'gate_1'),
-    ('Water Works',(-175,-135,170,330),'gate_2'),
-    ('Downtown',(-335,-260,465,950),'gate_3'),
-    ('Raceway',(-1300,-420,500,990),'gate_4'),
+    ('Home Turf',((-98,-101),(7,-102),(7,-50),(100,-50),(100,95),
+                  (-6,95),(-6,9),(-98,9)), 'gate_1'),
+    ('Water Works',((-188,-105),(9,-108),(9,-54),(101,-54),(101,194),
+                    (97,305),(0,297),(-190,271)), 'gate_2'),
+    ('Downtown',((-281,-201),(8,-203),(9,-120),(193,-120),(196,90),
+                 (320,89),(318,503),(493,504),(494,922),(-281,925)), 'gate_3'),
+    ('Raceway',((-1240,-365),(-760,-365),(-760,-302),(12,-302),(12,-252),
+                (202,-252),(203,80),(328,80),(328,390),(498,290),(504,932),
+                (-420,937),(-420,415),(-776,415),(-776,128),(-1240,128)), 'gate_4'),
     ('All Knoxville',None,None),
 )
+
+def outline(points):
+    return [(a,b,c,d) for (a,b),(c,d) in zip(points,points[1:]+points[:1])]
+
+def survey_tile(x,y):
+    return f'{math.floor(x/100)},{math.floor(y/100)}'
+
+# Only count 100 m squares crossed by a named street or containing a destination.
+def city_tiles():
+    tiles={survey_tile(x,y) for x,y,*_ in places}
+    for ax,ay,bx,by,width,street in segments:
+        if street and width==4.1:
+            count=max(1,math.ceil(hypot(bx-ax,by-ay)/20))
+            for i in range(count+1):
+                px=ax+(bx-ax)*i/count
+                py=ay+(by-ay)*i/count
+                if -3100<px<3900 and -1800<py<4200:tiles.add(survey_tile(px,py))
+    return tiles
+
+CITY_TILES=city_tiles()
+
+def stop_id(stop):
+    x,y,name,_=stop
+    return f'{name}@{x},{y}'
 
 class Walk(ShowBase):
     @property
@@ -2194,8 +2225,81 @@ class Walk(ShowBase):
 
     def allowed(self,x,y):
         if not self.bounds:return True
-        w,n,e,s=self.bounds
-        return w<=x<=e and n<=y<=s
+        inside=False
+        for a,b,c,d in self.edges[self.stage]:
+            if (b>y)!=(d>y) and x<a+(y-b)*(c-a)/(d-b):
+                inside=not inside
+        return inside
+
+    def slot(self):
+        return self.save_dir/('story.json' if self.story else 'roam.json')
+
+    def load_slot(self):
+        self.reset()
+        self.stage=0
+        self.visited=set()
+        self.explored=set()
+        self.safe_pos=(0,0)
+        self.save_timer=0
+        self.reset_timer=0
+        self.gate_time=0
+        self.can_save=True
+        self.__dict__.pop('origin',None)
+        try:
+            data=json.loads(self.slot().read_text(encoding='utf8'))
+            if data['version']!=1:raise ValueError
+            stage=data['stage']
+            if type(stage)!=int or not 0<=stage<len(TERRITORIES):raise ValueError
+            x,y=data['position']
+            if not (-3100<=x<=3900 and -1800<=y<=4200):raise ValueError
+            if not all(isinstance(data[k],list) for k in ('visited','tiles')):raise ValueError
+            visits=set(data['visited']) & self.stop_keys
+            tiles=set(data['tiles']) & CITY_TILES
+            self.stage=stage if self.story else 0
+            self.visited,self.explored=visits,tiles
+            if self.allowed(x,y) and not blocked(x,y) and not on_fence(x,y):
+                self.x,self.y=x,y
+                self.safe_pos=(x,y)
+            else:self.notice('Resumed at home')
+        except FileNotFoundError:pass
+        except (OSError,ValueError,KeyError,TypeError,OverflowError):
+            self.can_save=False
+            self.notice('Save unreadable - read only')
+
+    def save_slot(self):
+        if not self.can_save:return
+        data=dict(version=1,stage=self.stage,position=self.safe_pos,
+                  visited=sorted(self.visited),tiles=sorted(self.explored))
+        try:
+            self.save_dir.mkdir(parents=True,exist_ok=True)
+            target=self.slot()
+            tmp=target.with_suffix('.tmp')
+            tmp.write_text(json.dumps(data),encoding='utf8')
+            tmp.replace(target)
+            self.save_timer=0
+        except OSError:
+            self.notice('Could not save')
+            self.save_timer=0
+
+    def explore(self,dt):
+        self.reset_timer=max(0,self.reset_timer-dt)
+        self.save_timer+=dt
+        if not self.fly and not self.gameover:
+            x,y=self.x,self.y
+            if self.grounded and not self.ride and self.alt<.1 and not blocked(x,y) and not on_fence(x,y):
+                self.safe_pos=(x,y)
+            tile=survey_tile(x,y)
+            if tile in CITY_TILES:self.explored.add(tile)
+            for key,a,b in self.discovery_sites:
+                if key in self.visited or abs(x-a)>24 or hypot(x-a,y-b)>24:continue
+                if self.allowed(a,b) and self.allowed(*self.stop_locations[key]):
+                    self.visited.add(key)
+                    if not self.gate_time:self.notice('Found '+key.split('@')[0][:21])
+        if self.save_timer>=10:self.save_slot()
+
+    def userExit(self):
+        if getattr(self,'playing',False):self.save_slot()
+        super().userExit()
 
     def notice(self,message):
         self.gate_message=message
@@ -2206,26 +2310,34 @@ class Walk(ShowBase):
         if not self.story or not key or key!=TERRITORIES[self.stage][2]:return False
         self.stage+=1
         self.__dict__.pop('origin',None)
+        self.save_slot()
         self.notice('Opened '+TERRITORIES[self.stage][0])
         return True
 
     def dev_gate(self,key):
-        if self.directory or self.gameover or self.taskMgr.hasTaskNamed('title-intro'):return
+        if not self.playing or self.directory or self.gameover or self.taskMgr.hasTaskNamed('title-intro'):return
         if key=='f6':
+            self.save_slot()
             self.story=not self.story
-            self.gate_time=0
-            if not self.allowed(self.x,self.y):
-                self.reset()
-                self.notice('Back on Home Turf')
+            self.load_slot()
         elif not self.story:return
         elif key=='f7':
+            self.reset_timer=0
             self.complete_goal(TERRITORIES[self.stage][2])
-            return
         elif key=='f8':
+            if not self.reset_timer:
+                self.reset_timer=2.5
+                self.notice('F8 again: erase Story')
+                return
+            self.reset_timer=0
             self.stage=0
+            self.visited.clear()
+            self.explored.clear()
             self.reset()
+            self.safe_pos=(0,0)
+            self.save_slot()
+            self.__dict__.pop('origin',None)
             self.notice('Progress reset')
-        self.__dict__.pop('origin',None)
 
     def show_gate(self,dt):
         self.gate_time=max(0,self.gate_time-dt)
@@ -2233,12 +2345,15 @@ class Walk(ShowBase):
         if self.story:
             label='STORY  /  '+TERRITORIES[self.stage][0]
             if self.bounds:
-                w,n,e,s=self.bounds
-                edge=min(self.x-w,e-self.x,self.y-n,s-self.y)
+                edge=min(dist(self.x,self.y,line) for line in self.edges[self.stage])
                 label+='\n'+('Boundary ahead' if edge<8 else 'Next: '+TERRITORIES[self.stage+1][0])
+        shops=len(self.visited & self.shop_keys)
+        label+=f'\nCity {100*len(self.explored)/len(CITY_TILES):.1f}%   Places {len(self.visited)-shops}/{len(self.stop_keys)-len(self.shop_keys)}'
+        label+=f'\nBusinesses {shops}/{len(self.shop_keys)}'
         if DEV_TERRITORY_KEYS:
             label+='\nF6 mode'+('   F7 open   F8 reset' if self.story else '')
-        if self.gate_time:label+='\n'+self.gate_message
+        if not self.can_save:label+='\nSave unreadable - read only'
+        elif self.gate_time:label+='\n'+self.gate_message
         if self.gate_label.getText()!=label:self.gate_label.setText(label)
 
 
@@ -2300,6 +2415,27 @@ class Walk(ShowBase):
         self.directory=False;self.selection=0
         self.stops=[(0,0,'Roche & Rock Island',0),(-990,-34,'Knoxville Raceway',0),(221,811,'Downtown square',0)]
         self.stops+=sorted([p for p in places if p[2]!='Knoxville Raceway'],key=lambda p:(-p[3],p[2].lower()))
+        self.edges=[outline(p) if p else [] for _,p,_ in TERRITORIES]
+        self.stop_keys={stop_id(p) for p in self.stops}
+        self.shop_keys={stop_id(p) for p in self.stops if p[3]}
+        self.discovery_sites=[]
+        # Public approaches for sites with entrances far from their centre.
+        entrances={'Downtown square':(242,710),'Knoxville Hospital':(-1002,1659),
+                   'Northstar Elementary School':(-204,-433)}
+        self.stop_locations={stop_id(p):p[:2] for p in self.stops}
+        for p in self.stops:
+            a,b,n,_=p
+            if n in entrances:self.discovery_sites.append((stop_id(p),*entrances[n]))
+            self.discovery_sites.append((stop_id(p),a,b))
+            if (a,b,n) in anchors:
+                X,Y,_=anchors[a,b,n]
+                self.discovery_sites.append((stop_id(p),X,Y))
+        self.playing=check
+        if check:
+            self.test_dir=tempfile.TemporaryDirectory()
+            self.save_dir=Path(self.test_dir.name)
+        else:self.save_dir=Path.home()/'.gtcyk'
+        if check:self.load_slot()
         self.panel=OnscreenText(parent=self.aspect2d,pos=(-.93,.69),scale=.053,align=TextNode.ALeft,fg=(1,.96,.8,1),bg=(.03,.1,.15,.98),mayChange=True)
         self.panel.setBin('fixed',10);self.panel.hide()
         self.accept('b',self.directory_toggle)
@@ -2390,7 +2526,7 @@ class Walk(ShowBase):
         start=self.selection//10*10
         rows=['   KNOXVILLE    /    DESTINATIONS                     '+str(1+start//10)+' / '+str(math.ceil(len(self.stops)/10))+'   ','']
         for i,(a,b,n,biz) in enumerate(self.stops[start:start+10],start):
-            rows.append(('   >   ' if i==self.selection else '        ')+('LOCKED     ' if not self.allowed(a,b) else 'Business    ' if biz else 'Place         ')+n[:49]+f'    {hypot(self.x-a,self.y-b)/1000:.1f} km   ')
+            rows.append(('   >   ' if i==self.selection else '        ')+('LOCKED     ' if not self.allowed(a,b) else 'Visited      ' if stop_id(self.stops[i]) in self.visited else 'Business    ' if biz else 'Place         ')+n[:49]+f'    {hypot(self.x-a,self.y-b)/1000:.1f} km   ')
         rows+=['','   Up / Down select     Left / Right page     Enter visit     B close   ']
         self.panel.setText('\n'.join(rows))
     def go(self):
@@ -2435,31 +2571,28 @@ class Walk(ShowBase):
         self.origin=x,y
         if hasattr(self,'maplines'):self.maplines.removeNode()
         lines=LineSegs();lines.setThickness(2)
-        for A,B,X,Y,w,n in segments:
+        def stroke(lines,A,B,X,Y):
             a,b=A-x,B-y;c,d=X-x,Y-y
-            if min(a,c)>410 or max(a,c)<-410 or min(b,d)>410 or max(b,d)<-410:continue
+            if min(a,c)>410 or max(a,c)<-410 or min(b,d)>410 or max(b,d)<-410:return
             lo,hi=0.,1.
             for start,delta in [(a,c-a),(b,d-b)]:
                 if delta:
                     r,s=sorted(((-410-start)/delta,(410-start)/delta))
                     lo=max(lo,r);hi=min(hi,s)
-            if hi<lo:continue
-            lines.setColor(*((1,.62,.28,1) if w==14 else (.65,.83,.85,1)))
+            if hi<lo:return
             lines.moveTo((a+lo*(c-a))*.00059,0,-(b+lo*(d-b))*.00059)
             lines.drawTo((a+hi*(c-a))*.00059,0,-(b+hi*(d-b))*.00059)
+        for A,B,X,Y,w,n in segments:
+            if min(A,X)>x+410 or max(A,X)<x-410 or min(B,Y)>y+410 or max(B,Y)<y-410:continue
+            color=(1,.62,.28,1) if w==14 else (.65,.83,.85,1)
+            if self.bounds and not self.allowed((A+X)/2,(B+Y)/2):color=(.31,.44,.49,1)
+            lines.setColor(*color)
+            stroke(lines,A,B,X,Y)
         if self.bounds:
-            w,n,e,s=self.bounds
             border=LineSegs()
             border.setThickness(3)
             border.setColor(1,.85,.16,1)
-            for X in (w,e):
-                if abs(X-x)<=410:
-                    border.moveTo((X-x)*.00059,0,min(410,y-n)*.00059)
-                    border.drawTo((X-x)*.00059,0,max(-410,y-s)*.00059)
-            for Y in (n,s):
-                if abs(Y-y)<=410:
-                    border.moveTo(max(-410,w-x)*.00059,0,(y-Y)*.00059)
-                    border.drawTo(min(410,e-x)*.00059,0,(y-Y)*.00059)
+            for line in self.edges[self.stage]:stroke(border,*line)
         self.maplines=self.map.attachNewNode(lines.create());self.maplines.setBin('fixed',1)
         if self.bounds:
             self.maplines.attachNewNode(border.create()).setBin('fixed',2)
@@ -2507,6 +2640,10 @@ class Walk(ShowBase):
         self.yaw+=dx*.004
         self.pitch-=dy*.19
     def tick(self,task):
+        # The intro starts the walk task only after restoring the gameplay camera.
+        if not self.playing:
+            self.load_slot()
+            self.playing=True
         dt=min(.08,ClockObject.getGlobalClock().getDt())
         if not check:
             m=self.mouseWatcherNode
@@ -2555,10 +2692,6 @@ class Walk(ShowBase):
         dx+=dt*self.drift[0];dy+=dt*self.drift[1]
         x=clamp(self.x+dx,-3100,3900);y=clamp(self.y+dy,-1800,4200)
         bounds=self.bounds
-        if bounds:
-            west,north,east,south=bounds
-            x=clamp(x,west,east)
-            y=clamp(y,north,south)
         # Integrate feet in world coordinates so stepping off a roof starts a fall.
         steps=max(1,math.ceil(max(abs(dx),abs(dy))/.14),math.ceil(dt*60))
         delta=dt/steps
@@ -2588,8 +2721,7 @@ class Walk(ShowBase):
                 self.v-=13*delta
             X=self.x+(x-oldx)/steps;Y=self.y+(y-oldy)/steps
             if bounds:
-                X=clamp(X,west,east)
-                Y=clamp(Y,north,south)
+                if not self.allowed(X,self.y):X=self.x
             # Hold jump against an accessible eave for a short scramble.
             if k('space') and not self.fly and not self.grounded and (dx or dy):
                 reach=.52/hypot(dx,dy)
@@ -2597,7 +2729,7 @@ class Walk(ShowBase):
                 if feet+.02<lip<=self.grab_limit and self.v>=-2 and lip-feet<2.75:
                     self.v=max(self.v,4.1)
             if self.fly or (X!=self.x and clear(X,self.y)):self.x=X
-            if self.fly or (Y!=self.y and clear(self.x,Y)):self.y=Y
+            if (not bounds or self.allowed(self.x,Y)) and (self.fly or (Y!=self.y and clear(self.x,Y))):self.y=Y
             if self.fly:continue
             base=foot_level(self.x,self.y)
             floor=max(base+(.76 if on_fence(self.x,self.y) else 0),perch_top(self.x,self.y))
@@ -2633,6 +2765,7 @@ class Walk(ShowBase):
             elif self.immunity>0:health+=f'{self.status}   Safe {math.ceil(self.immunity)}s  '
         if self.health.getText()!=health:self.health.setText(health)
         self.update_map(x,y)
+        self.explore(dt)
         self.show_gate(dt)
         visible=set()
         for root,X,Y,u,v,along,across,h in (r for key in cells(x,y,78) for r in road_labels.get(key,())):
@@ -2759,9 +2892,9 @@ if __name__=='__main__':
             assert app.story and app.x==app.y==0
             app.travel(1)
             assert app.x==app.y==0 and not app.complete_goal('gate_2')
-            app.fly=True;app.alt=30;app.x=117;app.yaw=pi/2
+            app.fly=True;app.alt=30;app.x=99;app.yaw=pi/2
             app.keys={'w','shift'};app.advance(.08);app.keys.clear()
-            assert app.x==118
+            assert 99<=app.x<100 and app.allowed(app.x,app.y)
             app.reset()
             app.dev_gate('f7')
             assert app.allowed(-65,206) and not app.complete_goal('gate_1')
@@ -2773,9 +2906,17 @@ if __name__=='__main__':
             assert app.x==-992
             app.dev_gate('f7');app.dev_gate('f7')
             assert app.bounds is None
-            app.dev_gate('f8')
+            app.dev_gate('f8');app.dev_gate('f8')
             assert app.stage==0 and app.x==app.y==0
             app.dev_gate('f6');app.advance(.01)
+            app.save_slot()
+            saved=app.safe_pos
+            app.dev_gate('f6')
+            assert app.stage==0 and not app.visited
+            app.advance(.01)
+            assert stop_id(app.stops[0]) in app.visited and app.explored
+            app.dev_gate('f6')
+            assert (app.x,app.y)==saved
             print('Story gates and Free Roam passed')
         # Board a moving vehicle, stay on through braking and a turn, then leap off.
         app.reset();app.keys.clear()
