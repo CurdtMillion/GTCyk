@@ -1,4 +1,4 @@
-"""Grand Theft Catnip: Yellow Kitty -- cinematic startup V3.2."""
+"""Grand Theft Catnip: Yellow Kitty -- cinematic startup V4.0 / Knoxville Noir."""
 import math
 import time
 from pathlib import Path
@@ -20,6 +20,7 @@ class TitleIntro:
             (-990, -131, 0, 187, 235, 202, 99, 77, 83, 'KNOXVILLE RACEWAY'),
             (-90, -48, 3, 41, 34, 27, 251, 280, 71, 'THE NEIGHBORHOOD'),
             (-65, 206, 19, 89, 94, 75, 311, 338, 64, 'THIS TOWN IS HERS')]
+        self.original_near = app.camLens.getNear()
         self.original_fov = app.camLens.getFov()
         self.original_fog = app.haze.getExpDensity()
         self.queue = []
@@ -27,11 +28,20 @@ class TitleIntro:
         self.exit_at = None
         self.root = DirectFrame(parent=app.aspect2d, frameColor=(0,0,0,0))
         self.root.setBin('fixed', 100)
-        self.art = self.picture('title_art.png')
-        self.portraits = [self.picture(f) for f in ('cat_big_whiskers.png', 'raccoon_the_trashfather.png', 'cat_pablo_escopaw.png', 'dog_officer_fetch.png')]
+        self.stage = self.root.attachNewNode('print frame')
+        self.backing = DirectFrame(parent=self.root, frameSize=(-6,6,-2,2),frameColor=(.045,.048,.06,1))
+        self.backing.setBin('fixed',100)
+        self.art = self.picture('title')
+        self.portraits = [self.picture(n) for n in ('whiskers','trash','pablo','fetch')]
+        self.locations = [self.layer(self.stage, 'scene'+str(i), 102) for i in range(len(self.shots))]
+        self.bars = []
+        for low,high in [(-1,-.88),(.88,1)]:
+            bar=DirectFrame(parent=self.root,frameSize=(-6,6,low,high),frameColor=(.045,.048,.06,1))
+            bar.setBin('fixed',101)
+            self.bars.append(bar)
         self.shade = DirectFrame(parent=self.root, frameSize=(-4,4,-1,1), frameColor=(0,0,0,1))
         self.shade.setTransparency(TransparencyAttrib.MAlpha)
-        self.shade.setBin('fixed', 102)
+        self.shade.setBin('fixed', 103)
         self.font = None
         for path in (Path('C:/Windows/Fonts/impact.ttf'), Path('C:/Windows/Fonts/ariblk.ttf')):
             if path.exists():
@@ -40,10 +50,10 @@ class TitleIntro:
                     if self.font: break
                 except Exception: pass
         font = {'font': self.font} if self.font else {}
-        self.caption = OnscreenText(parent=self.root, text='', pos=(0,-.73), scale=.085, fg=(1,.86,.57,1), shadow=(0,0,0,1), mayChange=True, **font)
-        self.caption.setBin('fixed',103)
-        self.skip = OnscreenText(parent=self.root,text='SPACE / ESC  -  SKIP',pos=(0,-.94),scale=.043,fg=(1,1,1,1),shadow=(0,0,0,1))
-        self.skip.setBin('fixed',103)
+        self.caption = OnscreenText(parent=self.root, text='', pos=(0,-.924), scale=.042, fg=(1,.86,.57,1), shadow=(0,0,0,1), mayChange=True, **font)
+        self.caption.setBin('fixed',104)
+        self.skip = OnscreenText(parent=self.stage,text='SPACE  /  ESC  /  A     SKIP',pos=(1.61,-.932),align=TextNode.ARight,scale=.037,fg=(1,1,1,1),shadow=(0,0,0,1))
+        self.skip.setBin('fixed',104)
         self.hud = [app.hud,app.help,app.health,app.map,app.nearest]
         for node in self.hud: node.hide()
         for _,_,node in app.signs: node.hide()
@@ -67,15 +77,53 @@ class TitleIntro:
     def path(path):
         return Filename.fromOsSpecific(str(path.resolve())).getFullpath()
 
-    def picture(self, filename):
-        panel=DirectFrame(parent=self.root,frameSize=(-16/9,16/9,-1,1),frameColor=(1,1,1,1),frameTexture=self.path(Path(__file__).with_name(filename)))
-        panel.setBin('fixed',101); panel.hide(); return panel
+    def layer(self, parent, name, order):
+        path = Path(__file__).with_name('noir') / (name+'.png')
+        layer=DirectFrame(parent=parent, frameSize=(-16/9,16/9,-1,1),
+                          frameColor=(1,1,1,1),frameTexture=self.path(path))
+        layer.setTransparency(TransparencyAttrib.MAlpha)
+        layer.setBin('fixed',order)
+        layer.hide()
+        return layer
+
+    def picture(self,name):
+        art=self.layer(self.stage,name,101)
+        lettering=self.layer(self.stage,name+'_type',102)
+        return art,lettering
 
     def display(self, panel=None):
-        for p in [self.art]+self.portraits: p.hide()
-        if panel is not None:
-            panel.setScale(max(1,self.app.getAspectRatio()/(16/9)))
-            panel.show()
+        # Fit every printed element into a centred 16:9 safe frame.
+        self.stage.setScale(min(1,self.app.getAspectRatio()*9/16))
+        for art,lettering in [self.art]+self.portraits:
+            art.hide()
+            lettering.hide()
+        for location in self.locations:location.hide()
+        t=self.elapsed
+        if panel is None:
+            self.backing.hide()
+            for bar in self.bars:bar.show()
+            label=self.locations[self.index]
+            label.show()
+            label.setX(-1.98*(1-min(1,max(0,(t-.24)/.47)))**3)
+            label.setAlphaScale(min(1,max(0,(4.65-t)/.34)))
+            return
+        self.backing.show()
+        for bar in self.bars:bar.hide()
+        art,lettering=panel
+        art.show()
+        lettering.show()
+        art.setScale(1 if self.menu else 1+.032*min(1,t/4.))
+        if self.menu:
+            lettering.setScale(.79)
+            lettering.setPos(-.32,0,.14)
+            lettering.setAlphaScale(1)
+        else:
+            lettering.setScale(1)
+            lead=0 if self.phase=='opening' else .15
+            progress=min(1,max(0,(t-lead)/.56))
+            direction=1 if panel in (self.portraits[1],self.portraits[3]) else -1
+            lettering.setPos(direction*.43*(1-progress)**3,0,0)
+            lettering.setAlphaScale(progress)
 
     def prepare(self, index):
         # The gameplay streamer prunes around the moving player. For the
@@ -113,6 +161,7 @@ class TitleIntro:
         cx, cy = x + r*math.cos(angle), y + r*math.sin(angle)
         base = self.world['land'](x,y)
         a.camLens.setFov(fov)
+        a.camLens.setNear(6.0 if index == 2 else 1.5)
         a.haze.setExpDensity(.00145 if index == 2 else self.original_fog)
         a.camera.setPos(cx, -cy, base + h0 + (h1-h0)*u)
         a.camera.lookAt(x, -y, base + focus)
@@ -146,8 +195,8 @@ class TitleIntro:
             else:
                 self.caption.setText('')
             # Use real time. A slow machine can still skip the intro at any point.
-            if self.exit_at is None and (ready or t >= 10):
-                self.exit_at = max(t+.35, .85 if opening else 4.)
+            if self.exit_at is None and ready:
+                self.exit_at = max(t+.35, 1.8 if opening else 4.)
             self.fade(max(0 if opening else 1-t/.32,
                           1-(self.exit_at-t)/.35 if self.exit_at else 0))
             if self.exit_at is not None and t >= self.exit_at:
@@ -157,7 +206,7 @@ class TitleIntro:
                 self.exit_at = None
         elif self.phase == 'city':
             self.display()
-            self.caption.setText(self.shots[self.index][-1])
+            self.caption.setText('')
             self.camera(self.index, t, dt)
             self.fade(max(1-t/.38, (t-4.6)/.4))
             if t >= 5:
@@ -173,10 +222,10 @@ class TitleIntro:
         self.menu=True;self.display(self.art);self.fade(.12);self.caption.setText('');self.skip.hide()
         font={'text_font':self.font} if self.font else {}
         for label,z,cmd in [('START NEW GAME',-.48,self.start),('LOAD SAVED GAME',-.68,self.no_save)]:
-            b=DirectButton(parent=self.root,text=label,text_scale=.067,text_fg=(1,.93,.77,1),frameColor=(.06,.08,.09,.94),frameSize=(-.57,.57,-.075,.075),pos=(-.83,0,z),relief=1,command=cmd,**font)
-            b.setBin('fixed',104);self.buttons.append(b)
-        self.notice=OnscreenText(parent=self.root,text='',pos=(-.83,-.85),scale=.04,fg=(1,.85,.55,1),mayChange=True)
-        self.notice.setBin('fixed',104)
+            b=DirectButton(parent=self.stage,text=label,text_scale=.067,text_fg=(1,.93,.77,1),frameColor=(.045,.048,.06,.97),frameSize=(-.57,.57,-.075,.075),pos=(-.83,0,z),relief=1,command=cmd,**font)
+            b.setBin('fixed',105);self.buttons.append(b)
+        self.notice=OnscreenText(parent=self.stage,text='',pos=(-.83,-.85),scale=.04,fg=(1,.85,.55,1),mayChange=True)
+        self.notice.setBin('fixed',105)
         self.app.accept('enter',self.start);self.app.accept('escape',self.app.userExit)
 
     def no_save(self):self.notice.setText('No save system implemented yet.')
@@ -184,6 +233,7 @@ class TitleIntro:
     def start(self):
         a=self.app;a.taskMgr.remove('title-intro');self.music.stop();self.root.destroy()
         a.camLens.setFov(*self.original_fov)
+        a.camLens.setNear(self.original_near)
         a.haze.setExpDensity(self.original_fog)
         a.kitty.shadow.show()
         a.reset();a.keys.clear();a.kitty.body.show();self.overlay.show()

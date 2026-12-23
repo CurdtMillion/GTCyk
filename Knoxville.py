@@ -106,6 +106,11 @@ class Mesh:
                 overlay=lights.finish();overlay.reparentTo(p)
                 overlay.setColorScaleOff(1);overlay.setDepthOffset(1)
                 timed_light(overlay,group)
+        if hasattr(self,'reflective'):
+            face=self.reflective.finish()
+            face.reparentTo(p)
+            face.setTwoSided(False,2)
+            face.setColorScaleOff(1)
         for x,y,z,heading,name,width,height,c in self.signs:
             label=TextNode('sign');label.setAlign(TextNode.ACenter);label.setText(name)
             label.setTextColor(*(int(c[j:j+2],16)/255 for j in (0,2,4)),1)
@@ -149,7 +154,7 @@ curbs=defaultdict(list)
 def index_curbs():
     for rows in roads_by.values():
         for a,b,c,d,w,_ in rows:
-            if w not in (4.1,6):continue
+            if w not in (4.1,6,LINCOLN_W):continue
             L=hypot(c-a,d-b);u=(c-a)/L;v=(d-b)/L
             for key in prop_cells((a+c)/2,(b+d)/2,L/2+w+.4):
                 curbs[key].append((a,b,u,v,L,w+.04))
@@ -201,7 +206,9 @@ def path(a,b,x,y,w,c,h):
                     mesh.face(c,*[(A,B,land(A,B)+h) for A,B in piece])
             return
     for i in range(count):mesh.face(c,p(i,-1),p(i,1),p(i+1,1),p(i+1,-1))
-segments=[(*a,*b,{'service':1.65,'raceway':14,'runway':16,'taxiway':6,'rail':1.2,'footway':.9,'path':.9,'motorway':6}.get(kind,4.1),name) for name,kind,q in roads for a,b in zip(q,q[1:]) if a!=b]
+LINCOLN={'North Lincoln Street','Lincoln Street','South Lincoln Street'}
+LINCOLN_W=7.2
+segments=[(*a,*b,LINCOLN_W if name in LINCOLN else {'service':1.65,'raceway':14,'runway':16,'taxiway':6,'rail':1.2,'footway':.9,'path':.9,'motorway':6}.get(kind,4.1),name) for name,kind,q in roads for a,b in zip(q,q[1:]) if a!=b]
 def dist(x,y,s):
     a,b,c,d=s[:4];u=c-a;v=d-b
     k=clamp(((x-a)*u+(y-b)*v)/(u*u+v*v),0,1)
@@ -629,7 +636,7 @@ def courthouse(i):
 # inserting an artificial street grid across the city.
 junctions=defaultdict(dict)
 for a,b,c,e,w,name in segments:
-    if not name or w!=4.1:continue
+    if not name or w not in (4.1,LINCOLN_W):continue
     for X,Y,U,V in [(a,b,c,e),(c,e,a,b)]:
         junctions[X,Y][round(math.atan2(V-Y,U-X)/(pi/2))%4]=name
 
@@ -651,13 +658,14 @@ for (x,y),arms in junctions.items():
     downtown=-25<x<410 and 480<y<940
     corridor=-12<x<15 and -120<y<810
     details[cell(x,y)].append(('corner',x,y,short(ew),short(ns),tuple(arms),downtown or corridor))
-    lamp(x-5.5,y+5.55)
+    lamp(x-(8.6 if ns in LINCOLN else 5.5),y+5.55)
     if downtown or corridor:lamp(x+5.55,y-5.55)
 for x,y in [(7,44),(-4,134),(7,231),(-4,345),(7,455),(-4,560),(7,654),
             (143,715),(223,716),(257,716),(225,808),(260,808),(197,761),(281,761)]:
     lamp(x,y)
 
 def park(x,y,angle,paint):
+    if any(r[4]==LINCOLN_W and dist(x,y,r)<9.7 for r in local(x,y)):return
     # Leave a clear travel lane next to cars parallel-parked by the curb.
     if not (530<y<550 and x>10):
         seg=min(named(x,y),key=lambda item:dist(x,y,item))
@@ -680,6 +688,18 @@ for row in [(3.58,45,1.56,'bf4a38'),(-2.4,71,-1.58,'446981'),(4,155,1.56,'dfddd1
     park(*row)
 def street_detail(kind,x,y,*args):
     h=land(x,y)
+    if kind=='route14':
+        direction=args[0]
+        box(x,y,h-.2,.085,.085,3.48,'858d93')
+        for z,high in ((1.55,.97),(2.58,.87)):
+            box(x,y,z+h, .87,.095,high,'30373d')
+            box(x,y-direction*.056,z+h+.036,.8,.026,high-.072,'fff9e5')
+        heading=pi if direction==1 else 0
+        for z,msg,size in ((3.17,'IOWA',.16),(2.73,'14',.45),(2.29,'SPEED',.155),(2.11,'LIMIT',.155),(1.68,'35',.44)):
+            sign_at(x,y-direction*.085,z+h,heading,msg,.72,size,'18212b')
+        return
+    if kind=='stop_board':return stop_board(x,y,*args)
+    if kind=='paint':return control_paint(x,y,*args)
     if kind in ('mail','drive','bin','picnic','pole'):return turf_detail(kind,x,y,*args)
     if kind=='lamp':
         round_shape(x,y,[(h-.18,.23),(h+.16,.23),(h+.65,.14),(h+.85,.07),(h+4.7,.065),(h+4.91,.28)],'273945',10)
@@ -689,7 +709,7 @@ def street_detail(kind,x,y,*args):
             box(x+.22*u,y+.22*v,h+4.91,.032,.032,.57,'3e3c40')
     elif kind=='corner':
         ew,ns,arms,marked=args
-        X=x+5.35;Y=y+5.35;H=land(X,Y)
+        X=x+(8.45 if 'Lincoln' in ns else 5.35);Y=y+5.35;H=land(X,Y)
         box(X,Y,H-.1,.087,.087,3.74,'929da1')
         for j,title in enumerate((ew,ns)):
             alt=H+3.05+j*.43
@@ -829,7 +849,7 @@ road_labels=defaultdict(list)
 def pavement():
     for a,b,x,y,w,name in segments:
         length=hypot(x-a,y-b)
-        if not name or length<27 or w!=4.1:continue
+        if not name or length<27 or w not in (4.1,LINCOLN_W):continue
         u,v=(x-a)/length,(y-b)/length
         title=name.upper()
         for word,short in [('WEST ','W '),('NORTH ','N '),('EAST ','E '),(' STREET',' ST'),(' LANE',' LN')]:
@@ -837,7 +857,7 @@ def pavement():
         for j in range(1+int((length-26)/43)):
             d=length/2 if length<69 else 13+j*(length-26)/int((length-26)/43)
             X,Y=a+d*u,b+d*v
-            if w==14:continue
+            if w==LINCOLN_W:X+=v*3.6;Y-=u*3.6
             if any(other and other!=name and dist(X,Y,seg)<7 for seg in local(X,Y) for other in [seg[5]]):continue
             label=TextNode(name);label.setText(title);label.setAlign(TextNode.ACenter)
             label.setTextColor(1,.98,.83,1)
@@ -967,7 +987,7 @@ def index_solids():
     for rows in details.values():
         for kind,x,y,*args in rows:
             if kind=='lamp':solid(x,y,.46,.46)
-            elif kind=='corner':solid(x+5.35,y+5.35,.09,.09)
+            elif kind=='corner':solid(x+(8.45 if 'Lincoln' in args[1] else 5.35),y+5.35,.09,.09)
             elif kind=='bench':perch(x,y,2.06,.62,args[0],'bench')
     for i,(x,y,w,d,t,_) in enumerate(homes):
         if i in fronts or i in commercial or i==1985 or not 65<w*d<300:continue
@@ -1088,14 +1108,14 @@ paving=defaultdict(list)
 for rows_in_tile in roads_by.values():
     for road in rows_in_tile:
         a,b,c,d,w,_=road
-        if w!=4.1:continue
-        for i in range(int((min(a,c)-5)//24),int((max(a,c)+5)//24)+1):
-            for j in range(int((min(b,d)-5)//24),int((max(b,d)+5)//24)+1):
+        if w not in (4.1,LINCOLN_W):continue
+        for i in range(int((min(a,c)-(w+1))//24),int((max(a,c)+(w+1))//24)+1):
+            for j in range(int((min(b,d)-(w+1))//24),int((max(b,d)+(w+1))//24)+1):
                 paving[i,j].append(road)
 def asphalt(x,y):
     height=None
     for a,b,c,d,w,_ in paving.get((int(x//24),int(y//24)),()):
-        if w!=4.1 or x<min(a,c)-5 or x>max(a,c)+5 or y<min(b,d)-5 or y>max(b,d)+5:continue
+        if w not in (4.1,LINCOLN_W) or x<min(a,c)-(w+1) or x>max(a,c)+(w+1) or y<min(b,d)-(w+1) or y>max(b,d)+(w+1):continue
         dx,dy=c-a,d-b
         L=hypot(dx,dy);U,V=dx/L,dy/L
         f=(x-a)*U+(y-b)*V;g=(x-a)*V-(y-b)*U
@@ -1105,6 +1125,22 @@ def asphalt(x,y):
         z=(1-u)*corner(i,-1)+v*corner(i+1,1)+(u-v)*corner(i+1,-1) if u>=v else (1-v)*corner(i,-1)+u*corner(i+1,1)+(v-u)*corner(i,1)
         height=max(z+.14,height if height is not None else -999)
     return height if height is not None else land(x,y)+(.105 if 9<x<40 and 536<y<556 else .02)
+
+def highway_paint(a,b,x,y):
+    length=hypot(x-a,y-b)
+    u,v=(x-a)/length,(y-b)/length
+    start=5 if len(network.get((a,b),()))>=3 else 0
+    end=length-(5 if len(network.get((x,y),()))>=3 else 0)
+    def point(d,side):
+        X,Y=a+d*u+side*v,b+d*v-side*u
+        return X,Y,asphalt(X,Y)+.024
+    for side in (-3.6,-.15,.15,3.6):
+        dashed=abs(side)>1
+        for i in range(start,math.ceil(end)):
+            if dashed and int(b+(i+.5)*v)%9>=3:continue
+            j=min(i+1,end)
+            mesh.face('f5f4e0' if dashed else 'ffbf23',point(i,side-.075),
+                      point(i,side+.075),point(j,side+.075),point(j,side-.075))
 
 def foot_level(x,y):
     road=any(dist(x,y,s)<s[4] for s in nearby[cell(x,y)])
@@ -1150,6 +1186,9 @@ def car_model(color):
     return node
 
 # Join named streets into circuits. Exclude alleys, parking lanes and highways.
+lincoln_edges=set()
+road_rank={}
+rank={'primary':3,'secondary':2,'tertiary':1}
 network=defaultdict(dict)
 for name,kind,points in roads:
     if not name or kind not in ('residential','tertiary','secondary','primary','unclassified'):continue
@@ -1158,6 +1197,138 @@ for name,kind,points in roads:
         if not all(-3092<X<3892 and -1792<Y<4192 for X,Y in (a,b)):continue
         if length<.05:continue
         network[a][b]=network[b][a]=length
+        road_rank[a,b]=road_rank[b,a]=rank.get(kind,0)
+        if name in LINCOLN:lincoln_edges.update(((a,b),(b,a)))
+
+# Map coordinates in meters. City records: Pleasant and Robinson,
+# trail plan: Madison. OSM: Bell and the 3rd/Montgomery all-way stop.
+# Madison has two road nodes but one controller and one conflict zone.
+signal_sites={(-803.1,511.6):0,(-803.2,821.1):1,(-805.,1317.4):2,
+              (-805.,1325.2):2,(-803.4,2120.2):3}
+all_way={(288.6,915.6)}
+controls={}
+def aspect(site,vertical,seconds):
+    # Game seconds. Both directions are red during clearance.
+    phase=(seconds+site*7)%36
+    if vertical:return 2 if phase<18 else 1 if phase<21 else 0
+    return 2 if 22<=phase<32 else 1 if 32<=phase<35 else 0
+
+def disc(batch,x,y,z,u,v,r,color,n=12):
+    batch.face(color,*[(x-v*r*cos(t),y+u*r*cos(t),z+r*sin(t))
+                       for t in ((i+.5)*2*pi/n for i in range(n))])
+
+def stop_board(x,y,u,v):
+    z=land(x,y)
+    box(x,y,z-.18,.075,.075,2.39,'a9b1b3')
+    def rim(i,d):
+        a=(i+.5)*pi/4
+        return x-u*d-v*.49*cos(a),y-v*d+u*.49*cos(a),z+2.15+.49*sin(a)
+    mesh.face('929da3',*[rim(i,.046) for i in range(8)])
+    for i in range(8):
+        mesh.face('c5cbcc',rim(i,.046),rim(i+1,.046),rim(i+1,.085),rim(i,.085))
+    # One front-only batch for the tile. Its winding faces approaching traffic.
+    if not hasattr(mesh,'reflective'):mesh.reflective=Mesh()
+    front=mesh.reflective
+    disc(front,x-u*.086,y-v*.086,z+2.15,u,v,.49,'fff9e7',8)
+    disc(front,x-u*.098,y-v*.098,z+2.15,u,v,.45,'c82423',8)
+    front.signs.append((x-u*.116,y-v*.116,z+2.05,math.atan2(-u,-v),'STOP',.68,.28,'ffffff'))
+
+def control_paint(x,y,u,v,width,d,cross):
+    def point(a,b):
+        X,Y=x-u*a-v*b,y-v*a+u*b
+        return X,Y,asphalt(X,Y)+.033
+    def stripe(a,b,left,right):
+        # Short pieces follow the same grade as the pavement.
+        while left<right:
+            end=min(left+.75,right)
+            mesh.face('f8f4df',point(a,left),point(b,left),point(b,end),point(a,end))
+            left=end
+    stripe(d-2.72,d-2.3,.25,width-.25)
+    if cross:
+        for j in range(-int(width),int(width)):
+            stripe(d-5.8,d-3.35,j+.25,j+.75)
+
+
+for node,arms in network.items():
+    if len(arms)<3:continue
+    x,y=node
+    site=signal_sites.get(node)
+    best=max(road_rank[node,a] for a in arms)
+    major=[a for a in arms if road_rank[node,a]==best]
+    # When equally ranked roads form a T, favor the continuous pair.
+    if len(major)==len(arms):
+        major=[]
+        if len(arms)==3:
+            for a in arms:
+                for b in arms:
+                    if (a[0]-x)*(b[0]-x)+(a[1]-y)*(b[1]-y)<-.86*arms[a]*arms[b]:
+                        major=[a,b]
+    for a,L in arms.items():
+        u,v=(x-a[0])/L,(y-a[1])/L
+        vertical=abs(v)>abs(u)
+        rule='signal' if site is not None else 'through' if a in major and node not in all_way else 'stop'
+        controls[node,a]=(rule,site,vertical)
+        if rule!='through' and a not in signal_sites:
+            width=LINCOLN_W if (node,a) in lincoln_edges else 4.1
+            d=(12 if vertical else 15) if site is not None else 10
+            if L>d-2:
+                details[cell(x,y)].append(('paint',x,y,u,v,width,d,site is not None))
+        if rule=='stop':
+            setback=10 if any((node,b) in lincoln_edges for b in arms) else 7.6
+            X,Y=x-u*setback-v*5.05,y-v*setback+u*5.05
+            details[cell(X,Y)].append(('stop_board',X,Y,u,v))
+            solid(X,Y,.09,.09)
+
+class Signals:
+    def __init__(self):
+        global mesh
+        old=globals().get('mesh')
+        self.time=0.;self.groups=[]
+        for site in range(4):
+            nodes=[p for p,k in signal_sites.items() if k==site]
+            mesh=Mesh()
+            bulbs=[[Mesh() for _ in range(3)] for _ in range(2)]
+            for p in nodes:
+                x,y=p
+                for a,L in network[p].items():
+                    if a in nodes:continue
+                    u,v=(x-a[0])/L,(y-a[1])/L
+                    vertical=abs(v)>abs(u)
+                    side=8.55 if vertical else 5.65
+                    reach=7 if vertical else 9.6
+                    X,Y=x+u*reach-v*side,y+v*reach+u*side
+                    solid(X,Y,.29,.29)
+                    z=land(X,Y)
+                    t=math.atan2(v,u)
+                    round_shape(X,Y,[(z-.2,.145),(z+6.9,.097)],'56646c',10)
+                    box(X+v*side/2,Y-u*side/2,z+6.55,.16,side,.17,'56646c',t)
+                    for lane in ((1.8,5.4) if vertical else (1.25,)):
+                        A,B=X+v*(side-lane),Y-u*(side-lane)
+                        box(A,B,z+5.01,.21,.79,1.68,'30373c',t)
+                        box(A,B,z+5.06,.32,.68,1.58,'e7a529',t)
+                        box(A-u*.16,B-v*.16,z+5.12,.09,.56,1.46,'1a2027',t)
+                        for j,c in enumerate(('ff3022','ffca13','24ff88')):
+                            h=z+6.31-.46*j
+                            disc(mesh,A-u*.214,B-v*.214,h,u,v,.22,'0b1015')
+                            disc(mesh,A-u*.22,B-v*.22,h,u,v,.19,'373738')
+                            disc(bulbs[vertical][j],A-u*.24,B-v*.24,h,u,v,.18,c)
+                            disc(bulbs[vertical][j],A-u*.249,B-v*.249,h+.035,u,v,.094,
+                                 ('ff9980','fff59e','a3ffcc')[j])
+                            box(A-u*.29,B-v*.29,h+.2,.22,.44,.04,'222729',t)
+            mesh.finish()
+            for axis,row in enumerate(bulbs):
+                lights=[m.finish() for m in row]
+                for light in lights:light.setColorScaleOff(1)
+                self.groups.append((site,axis,lights))
+        mesh=old
+        self.update(0)
+    def update(self,dt):
+        self.time+=dt
+        for site,axis,lights in self.groups:
+            active=aspect(site,axis,self.time)
+            for i,light in enumerate(lights):
+                if i==active:light.show()
+                else:light.hide()
 
 def circuit(start,second):
     # Return by other streets so no car needs to reverse at the route end.
@@ -1176,10 +1347,53 @@ def circuit(start,second):
                 parents[b]=a;cost[b]=ng;heapq.heappush(queue,(ng,b))
     return []
 
+# Gameplay limits in mph, indexed by road class.
+LIMITS=(25,25,30,35)
+# Place paired signs on long, nearly straight Lincoln blocks.
+for a,b in sorted(lincoln_edges):
+    if b[1]-a[1]<85:continue
+    for direction in (-1,1):
+        x=(a[0]+b[0])/2-direction*8.65
+        y=(a[1]+b[1])/2-direction*13
+        if blocked(x,y,.48) or any(dist(x,y,r)<r[4]+.75 for r in local(x,y) if r[5] not in LINCOLN):continue
+        details[cell(x,y)].append(('route14',x,y,direction))
+        solid(x,y,.1,.1)
+
+def turn_side(a,b,c):
+    # Local map Y increases southward. Positive cross products turn right.
+    dx,dy=b[0]-a[0],b[1]-a[1]
+    ex,ey=c[0]-b[0],c[1]-b[1]
+    cross=dx*ey-dy*ex
+    return (1 if cross>0 else -1) if abs(cross)>.55*hypot(dx,dy)*hypot(ex,ey) else 0
+
+def lane_plan(points,closed,retained):
+    edges=list(zip(points,points[1:]+(points[:1] if closed else [])))
+    offsets=[1.17]*len(edges)
+    # Keep one lane along each continuous highway run. Retain the occupied
+    # lane when the route planner extends a trip under a moving rider.
+    for i,edge in enumerate(edges):
+        if edge not in lincoln_edges:continue
+        if i<len(retained):
+            offsets[i]=retained[i]
+            continue
+        if i and edges[i-1] in lincoln_edges:
+            offsets[i]=offsets[i-1]
+            continue
+        side=0
+        for j in range(i+1,len(edges)+(i+1 if closed else 0)):
+            a,b=edges[j%len(edges)]
+            if (a,b) not in lincoln_edges:
+                side=turn_side(edges[(j-1)%len(edges)][0],a,b)
+                break
+        offsets[i]=1.8 if side<0 else 5.4
+    return offsets
+
 class Loop:
-    def __init__(self,points,closed=True):
+    def __init__(self,points,closed=True,retained=()):
+        self.lanes=lane_plan(points,closed,retained)
+        self.turns={};self.limits=[]
         self.closed=closed;self.nodes=points;self.marks=[]
-        self.pts=[];self.stops=[]
+        self.pts=[];self.stops=[];self.rules={}
         def append(x,y):
             if not self.pts or math.dist(self.pts[-1],(x,y))>.01:self.pts.append((x,y))
         for i,(x,y) in enumerate(points):
@@ -1190,22 +1404,36 @@ class Loop:
             u,v=(x-X)/f,(y-Y)/f;p,q=(A-x)/g,(B-y)/g
             r=min(5.3,f*.44,g*.44)
             # Quadratic corners tangent to the right-hand lane on each leg.
-            lane=1.17
+            lane,out=self.lanes[i-1],self.lanes[i]
+            if max(lane,out)>4:r=min(9.,f*.46,g*.46)
             ax,ay=x-v*lane-u*r,y+u*lane-v*r
-            bx,by=x-q*lane+p*r,y+p*lane+q*r
-            scale=lane/max(.65,1+u*p+v*q)
+            bx,by=x-q*out+p*r,y+p*out+q*r
+            scale=(lane+out)*.5/max(.65,1+u*p+v*q)
             cx,cy=x-(v+q)*scale,y+(u+p)*scale
+            if abs(u*q-v*p)>.55 and max(lane,out)>4:
+                # Tangent intersection for unequal offsets on a curb-lane turn.
+                d=(lane*(u*p+v*q)-out)/(u*q-v*p)
+                cx,cy=x-v*lane+u*d,y+u*lane+v*d
             for j in range(9):
                 t=j/8;s=1-t
                 append(ax*s*s+2*cx*t*s+bx*t*t,ay*s*s+2*cy*t*s+by*t*t)
                 if j==4:self.marks.append(len(self.pts)-1)
-                if j==4 and len(network[x,y])>=3:self.stops.append((len(self.pts)-1,(x,y)))
+                if j==4 and len(network[x,y])>=3:
+                    k=len(self.pts)-1
+                    self.stops.append((k,(x,y)))
+                    self.turns[k]=turn_side((X,Y),(x,y),(A,B))
+                    self.rules[k]=controls[(x,y),(X,Y)]
         self.dist=[0.]
         for a,b in zip(self.pts,self.pts[1:]+(self.pts[:1] if closed else [])):
             self.dist.append(self.dist[-1]+math.dist(a,b))
         self.length=self.dist[-1]
         self.marks=[self.dist[j] if j is not None else (0 if i==0 else self.length)
                     for i,j in enumerate(self.marks)]
+        self.turns={self.dist[i]:side for i,side in self.turns.items()}
+        for i in range(len(self.lanes)):
+            edge=tuple(points[i]),tuple(points[(i+1)%len(points)])
+            self.limits.append(.44704*LIMITS[road_rank.get(edge,0)])
+        self.rules={self.dist[i]:rule for i,rule in self.rules.items()}
         self.stops=[(self.dist[i],pt) for i,pt in self.stops]
     def at(self,d):
         if self.closed:d%=self.length
@@ -1290,6 +1518,7 @@ def extend_trip(driver,rng):
         start=max(0,mid-2)
         nodes=old.nodes[start:]
         offset=driver.d-old.marks[mid]
+    retained=[old.lanes[i%len(old.lanes)] for i in range(start,start+len(nodes)-1)]
     anchor=mid-start
     while True:
         add=cross_town(nodes[-2],nodes[-1],rng,driver.recent)
@@ -1297,7 +1526,7 @@ def extend_trip(driver,rng):
         nodes.extend(add)
         if math.dist(nodes[anchor],nodes[-1])>400:break
         if len(nodes)>150:break
-    route=Loop(nodes,closed=False)
+    route=Loop(nodes,closed=False,retained=retained)
     shift=route.marks[anchor]+offset-driver.d
     driver.route=route;driver.d+=shift
     if driver.held is not None:driver.release+=shift
@@ -1353,7 +1582,7 @@ class Driver:
     def __init__(self,route,d,paint,speed):
         self.route=self.spawn_route=route;self.d=d;self.cruise=speed
         self.recent=[];self.trips=0
-        self.speed=0.;self.pause=0.;self.held=None;self.release=0
+        self.speed=0.;self.pause=0.;self.held=None;self.release=0;self.turning=False
         self.node=car_model(paint);self.x,self.y,self.t=route.pose(d)
         vehicle_pose(self.node,self.x,self.y,self.t)
         self.lamps=road_lights(self.node)
@@ -1363,20 +1592,72 @@ class Driver:
         for side in (-1,1):box(-2.165,side*.57,.59,.025,.48,.18,'ff3822')
         mesh.finish().reparentTo(self.brakes);mesh=prev
         self.brakes.setColorScaleOff(1)
+        self.indicators={}
+        self.blink=0.;self.intent=0;self.axis=None
+        for side in (-1,1):
+            mesh=Mesh()
+            for end in (-1,1):
+                box(end*2.18,side*.817,.56,.068,.19,.165,'ffad12')
+                box(end*2.18,side*.817,.615,.074,.145,.06,'ffed8d')
+            lamp=mesh.finish();lamp.reparentTo(self.node)
+            lamp.setColorScaleOff(2);lamp.hide()
+            self.indicators[side]=lamp
+        mesh=prev
+    def indicate(self,dt):
+        side=0
+        for s,_ in self.route.stops:
+            if s<self.d-5:continue
+            if s>self.d+max(32,self.speed*3.2):break
+            side=self.route.turns[s]
+            if side:break
+        self.blink=(self.blink+dt)%.8 if side==self.intent else 0.
+        self.intent=side
+        for direction,node in self.indicators.items():
+            if direction==side and self.blink<.4:node.show()
+            else:node.hide()
     def step(self,dt,traffic,player):
         extend_trip(self,traffic.rng)
+        self.indicate(dt)
         lead=100.;brake=False
         if self.held is not None and self.d>self.release:
-            traffic.locks.pop(self.held,None);self.held=None
+            traffic.release(self);self.held=None
         if self.held is None:
-            ahead,key=next(((s-self.d,key) for s,key in self.route.stops if s>=self.d),(float('inf'),None))
-            stop=max(0,ahead-10)
-            if stop<.12:
-                self.pause+=dt
-                if self.pause>=1 and key not in traffic.locks:
-                    traffic.locks[key]=self;self.held=key
-                    self.release=self.d+ahead+6;self.pause=0.
-            if self.held is None:lead=stop
+            upcoming=next(((s,key) for s,key in self.route.stops if s>=self.d),None)
+            if upcoming:
+                s,key=upcoming
+                rule,site,axis=self.route.rules[s]
+                zone=key if site is None else ('signal',site)
+                line=(12 if axis else 15) if site is not None else 10
+                stop=max(0,s-self.d-line)
+                permit=rule=='through'
+                if rule=='signal':
+                    light=aspect(site,axis,traffic.signals.time)
+                    permit=light==2 or (light==1 and stop<self.speed**2/9)
+                elif rule=='stop' and stop<.12:
+                    self.pause+=dt
+                    permit=self.pause>=1
+                    # Leave room for an approaching priority vehicle.
+                    if permit:
+                        for other in traffic.cars:
+                            if other is self:continue
+                            if math.dist((other.x,other.y),key)>35:continue
+                            first=next(((d,k) for d,k in other.route.stops if d>=other.d),None)
+                            if first and first[1]==key and other.route.rules[first[0]][0]=='through' and other.speed>1:
+                                permit=False;break
+                turn=self.route.turns[s]
+                occupants=traffic.locks.get(zone,())
+                parallel=site is not None and not turn and all(
+                    not car.turning and car.axis==axis for car in occupants)
+                if permit and (not occupants or parallel):
+                    if stop<=max(.12,self.speed*dt+.1):
+                        traffic.locks.setdefault(zone,set()).add(self)
+                        self.held=zone;self.axis=axis
+                        self.release=s+(16 if site==2 else 7)
+                        self.pause=0.
+                        self.turning=bool(turn)
+                    elif s-self.d<38 and turn:
+                        lead=min(lead,stop+4)
+                else:lead=stop
         C,S=cos(self.t),sin(self.t)
         def gap(x,y,width,space):
             dx,dy=x-self.x,y-self.y
@@ -1392,9 +1673,12 @@ class Driver:
         for other in traffic.cars:
             if other is self:continue
             if cos(other.t-self.t)>.35:
-                lead=min(lead,gap(other.x,other.y,1.86,6.7))
-        target=min(self.cruise,math.sqrt(6.4*lead))
-        if self.held is not None:target=min(5.,target)
+                lead=min(lead,gap(other.x,other.y,1.96,6.25+.22*self.speed))
+        leg=max(0,min(len(self.route.limits)-1,bisect.bisect_right(self.route.marks,self.d)-1))
+        limit=self.route.limits[leg]
+        desired=min(limit,self.cruise*limit/(25*.44704))
+        target=min(desired,math.sqrt(6.4*lead))
+        if self.held is not None and self.turning:target=min(5.,target)
         brake=target<self.speed-.1 or target<.8
         self.speed=clamp(target,max(0,self.speed-6*dt),self.speed+2.45*dt)
         if dt and self.speed*dt>lead:self.speed=lead/dt
@@ -1412,9 +1696,15 @@ class Driver:
 
 class Traffic:
     def __init__(self):
+        self.signals=Signals()
         self.cars=[];self.locks={};self.enabled=True;self.target=18;self.review=0
         self.rng=random.Random(430 if check else None);self.last=None
         self.colors=['416b97','b43636','f0e7cf','497769','d58b36','a9b7bb','47485c','793e53']
+    def release(self,car):
+        group=self.locks.get(car.held)
+        if group:
+            group.discard(car)
+            if not group:self.locks.pop(car.held)
     def toggle(self):
         self.enabled=not self.enabled
         if not self.enabled:
@@ -1422,6 +1712,7 @@ class Traffic:
             self.locks.clear();self.cars.clear()
         self.last=None
     def update(self,x,y,dt,fly):
+        self.signals.update(dt)
         if not self.enabled:return
         self.review-=dt
         if self.last is None or hypot(x-self.last[0],y-self.last[1])>65 or self.review<=0:
@@ -1433,7 +1724,7 @@ class Traffic:
                 distance=hypot(car.x-x,car.y-y)
                 if distance>460 or (len(self.cars)>self.target and distance>235):
                     car.node.removeNode();self.cars.remove(car)
-                    self.locks.pop(car.held,None)
+                    self.release(car)
             choices=[]
             for loop in (routes if len(self.cars)<self.target else ()):
                 for j in range(0,int(loop.length),80):
@@ -1477,8 +1768,10 @@ def grounds(key):
             continue
         path(a,b,x,y,w+.38,'b9b6a8',.09)
         path(a,b,x,y,w,'656970' if w>2 else '9a9284',.14)
-        if w==4.1:
-            for sign in (-7,7):
+        if w==LINCOLN_W:highway_paint(a,b,x,y)
+        if w in (4.1,LINCOLN_W):
+            verge=w+2.9
+            for sign in (-verge,verge):
                 scale=sign/hypot(x-a,y-b)
                 u=(y-b)*scale;v=(a-x)*scale
                 path(a+u,b+v,x+u,y+v,.77,'d6cebb',.072)
@@ -1955,7 +2248,9 @@ class Critter:
         bird=k=='bird';rabbit=k=='rabbit'
         distance=hypot(x-app.x,y-app.y)
         alert=(5.8 if app.sprinting else 3.85)+(.6 if bird else 0)
-        threat=distance<alert and app.alt<2.5 and not app.fly
+        if app.sneaking:alert*=.42
+        heard=app.call_time>.4 and hypot(x-app.call_origin[0],y-app.call_origin[1])<11
+        threat=heard or (not app.cover and distance<alert and app.alt<2.5 and not app.fly)
         self.timer-=dt
         if self.state in ('graze','wander','return') and threat:
             self.state='freeze';self.timer=.09 if bird or app.sprinting else .36
@@ -2131,6 +2426,12 @@ class Kitty:
             return p
         gold='ffb633';cream='fff1cd'
         self.torso=ball(self.body,0,0,.30,.19,.34,.18,gold)
+        # A little cartoon asterisk tucked beneath the raised tail.
+        self.mark=self.body.attachNewNode('tail marking')
+        ball(self.mark,0,0,0,.024,.008,.022,'e88771')
+        for angle in (0,60,120):
+            line=ball(self.mark,0,-.008,0,.0038,.003,.017,'753c37')
+            line.setR(angle)
         self.shadow=ball(scene_root,0,0,0,.22,.38,.008,'1c2123')
         self.shadow.setTransparency(True);self.shadow.setDepthWrite(False)
         self.shadow.setAlphaScale(.34)
@@ -2139,8 +2440,11 @@ class Kitty:
             global mesh
             mesh=Mesh()
             a=(s*.058,.03,.14);b=(s*.21,.015,.07);c=(s*.204,.008,.305);d=(s*.13,-.11,.09)
-            for q in [(a,b,c),(d,c,b),(a,c,d)]:mesh.face(gold,*q)
-            mesh.face('f48680',(s*.105,.034,.143),(s*.19,.023,.124),(s*.194,.016,.255))
+            # Mesh.face negates map Y. Convert head-local coordinates once.
+            def ear_face(color,*points):
+                mesh.face(color,*[(x,-y,z) for x,y,z in points])
+            for q in [(a,b,c),(d,c,b),(a,c,d),(a,d,b)]:ear_face(gold,*q)
+            ear_face('f48680',(s*.105,.034,.143),(s*.19,.023,.124),(s*.194,.016,.255))
             p=mesh.finish();p.reparentTo(self.head)
             eye=self.head.attachNewNode('eye');eye.setPos(s*.094,.168,.018)
             self.eyes.append(eye)
@@ -2163,6 +2467,9 @@ class Kitty:
             self.body.hide();self.shadow.hide()
             return
         self.body.show();self.shadow.show()
+        if app.cover:
+            self.body.hide();self.shadow.hide()
+            return
         running=app.sprinting
         airborne=app.alt>0 and app.v!=0
         self.stride+=min(distance,1.0)*(6.8 if running else 9.2)
@@ -2178,15 +2485,37 @@ class Kitty:
         self.body.setPos(self.x,-self.y,base+app.alt)
         self.body.setH(-math.degrees(app.facing))
         bounce=.008*sin(self.t*3) if not app.moving else .022*abs(sin(phase))
-        self.torso.setZ(.3+bounce)
+        seated=app.pose in ('sit','groom')
+        low=app.sneaking
+        wash=app.pose=='groom'
+        cycle=(app.groom_time*1.25)%1
+        stroke=.5-.5*cos(cycle*2*pi) if wash else 0
+        self.torso.setP(38 if seated else 0)
+        self.torso.setY(-.025 if seated else 0)
+        self.torso.setZ((.195 if low else .30)+bounce)
+        self.head.setY(.32 if low else .19 if seated else .25)
+        self.head.setX(.042 if wash else 0)
+        self.head.setR(12*stroke if wash else 0)
+        self.tail.setPos(0,-.225 if seated else -.28,.092 if seated or low else .29)
+        self.mark.setPos(0,-.315,.236+bounce)
+        if seated or low:self.mark.hide()
+        else:self.mark.show()
         self.head.setZ(.46+bounce*.74)
         self.head.setP(clamp(app.v*2,-12,12) if airborne else 2*sin(self.t*2))
-        blink=min(1,.07+abs((self.t%4.25)-2.1)*12)
+        if seated:self.head.setZ(.57+bounce)
+        if low:self.head.setZ(.285+bounce)
+        if wash:self.head.setP(-28+22*stroke)
+        if app.call_time>.38:self.head.setP(14*sin((.8-app.call_time)*7.5))
+        blink=.16 if wash else min(1,.07+abs((self.t%4.25)-2.1)*12)
         for eye in self.eyes:eye.setSz(blink)
         a=b=c=0
         for j,segment in enumerate(self.tailballs):
             bend=(1.12 if running else .55)-j*.076+.12*sin(self.t*3-j*.21)
             sway=.29*sin(self.t*2.6-j*.14)
+            if seated:
+                bend=1.55-.05*sin(j*.6+self.t)
+                sway=min(2.55,j*.24)+.12*sin(self.t*2-j*.12)
+            elif low:bend=1.47+.08*sin(j*.5+self.t*3)
             segment.setPos(a,b,c)
             a+=.051*sin(sway);b-=.051*sin(bend)*cos(sway);c+=.051*cos(bend)*cos(sway)
         for leg,side,end in self.legs:
@@ -2204,6 +2533,24 @@ class Kitty:
             leg.setY(.193*end+offset-.194*sin(pitch))
             leg.setZ(.046+.194*cos(pitch)-.02*sin(pitch)+lift)
             leg.setP(-end*40 if airborne else math.degrees(pitch))
+            leg.setScale(1)
+            leg.setX(.098*side)
+            if low:
+                leg.setSz(.55)
+                leg.setZ(.137+lift*.38)
+            if seated:
+                if end<0:
+                    leg.setPos(.127*side,-.16,.133)
+                    leg.setScale(1.19,1.35,.55)
+                else:
+                    leg.setPos(.09*side,.143,.305)
+                    leg.setSz(1.26)
+            if wash and end>0 and side>0:
+                # Lift the paw to the muzzle, then wipe up the cheek.
+                lift=min(1,(3.2-app.groom_time)*4,app.groom_time*4)
+                leg.setSz(1.26-.44*lift)
+                leg.setPos(.09+.105*stroke*lift,.143+.043*lift,.305+.052*lift)
+                leg.setP((108+51*stroke)*lift)
 
 class Stamina:
     capacity=8.0
@@ -2294,6 +2641,64 @@ TERRITORIES=(
     ('All Knoxville',None,None),
 )
 
+# Display names only. Chapter IDs, saves and music keys remain stable.
+DISTRICT_NAMES=('Home Turf','Water Works','Northside','The Gym District',
+                'Courthouse Square','East Side','West Parks','The Dirt Oval',
+                'South Side','Industrial Row','The Outskirts','City Limits')
+
+class DistrictBanner:
+    def __init__(self,app):
+        from direct.gui.DirectGui import DirectFrame
+        from panda3d.core import TransparencyAttrib
+        self.app=app
+        self.root=app.a2dBottomRight.attachNewNode('district entry')
+        self.root.setTransparency(TransparencyAttrib.MAlpha)
+        self.root.hide()
+        self.current=self.candidate=None
+        self.dwell=self.cooldown=0.
+        self.age=6.
+        self.panel=DirectFrame(parent=self.root,frameSize=(-1.06,0,0,.224),
+                               frameColor=(.046,.061,.077,.88))
+        self.line=DirectFrame(parent=self.root,frameSize=(-1.06,0,0,.009),
+                              frameColor=(1,.68,.13,1))
+        self.tag=OnscreenText(parent=self.root,text='K N O X V I L L E    /    I O W A',
+            align=TextNode.ARight,pos=(-.046,.156),scale=.031,fg=(1,.75,.32,1))
+        self.name=OnscreenText(parent=self.root,text='',align=TextNode.ARight,
+            pos=(-.046,.046),scale=.091,fg=(1,.959,.818,1),shadow=(0,0,0,.8),mayChange=True)
+        self.name.textNode.setSlant(.19)
+
+    def update(self,dt):
+        a=self.app
+        if not a.playing or a.atlas is not None or a.directory or a.gameover:
+            self.root.hide()
+            return
+        dt=clamp(dt,0,.25)
+        zone=a.score.zone(a.x,a.y)
+        if zone!=self.candidate:
+            self.candidate=zone
+            self.dwell=0.
+        self.dwell+=dt
+        self.cooldown=max(0,self.cooldown-dt)
+        if zone!=self.current and self.dwell>=.65 and not self.cooldown:
+            self.current=zone
+            self.cooldown=5.5
+            self.age=0.
+            self.name.setText(DISTRICT_NAMES[zone])
+            self.name.setScale(min(.093,.95/max(.1,self.name.textNode.getWidth())))
+        self.age+=dt
+        if self.age>=5:
+            self.root.hide()
+            return
+        def smooth(t):
+            t=clamp(t,0,1)
+            return t*t*(3-2*t)
+        enter=smooth(self.age/.48)
+        leave=smooth((self.age-4.38)/.62)
+        self.root.setPos(-.06+.36*(1-enter)+.15*leave,0,.27+.035*leave)
+        self.root.setAlphaScale(enter*(1-leave))
+        self.line.setScale(smooth(self.age/.75),1,1)
+        self.root.show()
+
 def outline(points):
     return [(a,b,c,d) for (a,b),(c,d) in zip(points,points[1:]+points[:1])]
 
@@ -2304,7 +2709,7 @@ def survey_tile(x,y):
 def city_tiles():
     tiles={survey_tile(x,y) for x,y,*_ in places}
     for ax,ay,bx,by,width,street in segments:
-        if street and width==4.1:
+        if street and width in (4.1,LINCOLN_W):
             count=max(1,math.ceil(hypot(bx-ax,by-ay)/20))
             for i in range(count+1):
                 px=ax+(bx-ax)*i/count
@@ -2356,13 +2761,14 @@ class XboxPad:
     def neutral(self):
         self.move=self.look=(0.,0.)
         self.held=self.pressed=0
-        self.run=False
+        self.run=self.crouch=False
         self.previous=None
 
     def sample(self,state):
         self.move=stick(state.lx,state.ly,7849)
         self.look=stick(state.rx,state.ry,8689)
         self.run=state.rt>40
+        self.crouch=state.lt>40
         self.held=state.buttons
         self.pressed=0 if self.previous is None else self.held & ~self.previous
         self.previous=self.held
@@ -2382,6 +2788,115 @@ class XboxPad:
         self.slot=None
         self.retry=now+1
         self.neutral()
+
+def inside_area(edges,x,y):
+    inside=False
+    for a,b,c,d in edges:
+        if (b>y)!=(d>y) and x<a+(y-b)*(c-a)/(d-b):
+            inside=not inside
+    return inside
+
+class AreaMusic:
+    # First containing polygon wins, independent of the unlocked chapter.
+    names='home water north gym downtown east parks raceway south industry outskirts limits'.split()
+    levels=(0.,.13,.25,.40)
+    def __init__(self,app):
+        self.app=app
+        self.level=2
+        self.current=self.pending=None
+        self.dwell=0.
+        self.playing={}
+        self.missing=set()
+        self.resume={}
+        self.last_position=None
+        self.stalled=0.
+        self.enabled=bool(app.musicManager)
+        if self.enabled:app.musicManager.setConcurrentSoundLimit(2)
+
+    def zone(self,x,y):
+        for i,edges in enumerate(self.app.edges[:-1]):
+            if inside_area(edges,x,y):return i
+        return len(self.names)-1
+
+    def volume(self):
+        if not self.app.playing or self.app.taskMgr.hasTaskNamed('title-intro'):return
+        self.level=(self.level+1)%len(self.levels)
+        if not self.level:self.stop()
+        self.app.notice(('Music off','Music low','Music medium','Music high')[self.level])
+
+    def release(self,i):
+        sound,_=self.playing.pop(i)
+        self.resume[i]=sound.getTime()
+        sound.stop()
+
+    def stop(self):
+        for i in list(self.playing):self.release(i)
+        self.current=self.pending=None
+        self.dwell=0.
+
+    def switch(self,i):
+        from panda3d.core import Filename
+        if i not in self.playing:
+            name=self.names[i]+'.ogg'
+            path=Path(__file__).resolve().parent/'music'/name
+            try:
+                if not path.is_file():raise FileNotFoundError(name)
+                sound=self.app.loader.loadMusic(Filename.fromOsSpecific(str(path)).getFullpath())
+                if not sound or sound.length()<=0:raise ValueError(name)
+            except (OSError,ValueError,RuntimeError) as error:
+                print('Skipping area music',name,error)
+                self.missing.add(i)
+                return
+            if len(self.playing)>=2:
+                self.release(min(self.playing,key=lambda j:self.playing[j][1]))
+            sound.setLoop(False)
+            sound.setVolume(0.)
+            sound.setTime(self.resume.get(i,0.)%sound.length())
+            sound.play()
+            self.playing[i]=[sound,0.]
+        self.current=i
+        self.last_position=None
+        self.stalled=0.
+
+    def keep_looping(self,sound,dt):
+        # Explicitly rewind each stream. Some OpenAL streams report PLAYING
+        # after a native loop while the playhead hovers around the end.
+        if not self.app.musicManager.getActive():
+            self.last_position=None
+            self.stalled=0.
+            return
+        pos=sound.getTime()
+        if self.last_position is None or abs(pos-self.last_position)>.025:
+            self.last_position=pos
+            self.stalled=0.
+        else:
+            self.stalled+=dt
+        # Reported OGG durations can include a final partial decoder block.
+        if pos>=sound.length()-.08 or sound.status()!=sound.PLAYING or self.stalled>=1.5:
+            sound.stop()
+            sound.setTime(0.)
+            sound.play()
+            self.last_position=None
+            self.stalled=0.
+
+    def update(self,dt):
+        if not self.enabled or not self.level:return
+        dt=clamp(dt,0,.2)
+        i=self.zone(self.app.x,self.app.y)
+        if i!=self.pending:
+            self.pending=i
+            self.dwell=0.
+        self.dwell+=dt
+        if i!=self.current and i not in self.missing and (self.current is None or self.dwell>=1.25):
+            self.switch(i)
+        for j,(sound,gain) in list(self.playing.items()):
+            gain=clamp(gain+(1 if j==self.current else -1)*dt/2.5,0.,1.)
+            if not gain and j!=self.current:
+                self.release(j)
+                continue
+            if j==self.current:self.keep_looping(sound,dt)
+            self.playing[j][1]=gain
+            sound.setVolume(self.levels[self.level]*sin(gain*pi/2))
 
 class Walk(ShowBase):
     def poll_pad(self,task):
@@ -2422,16 +2937,22 @@ class Walk(ShowBase):
             return
         if hit & p.VIEW:self.city_map()
         elif hit & p.MENU:self.directory_toggle()
+        elif hit & 0x0080:self.score.volume()  # Right stick click
         elif hit & p.Y:self.cat_cam()
         elif hit & p.UP:self.toggle()
         elif hit & p.DOWN:self.light()
         elif DEV_TERRITORY_KEYS and hit & p.LEFT:self.dev_gate('f6')
         elif DEV_TERRITORY_KEYS and hit & p.RIGHT:self.dev_gate('f7')
         elif hit & p.A:self.jump()
+        elif hit & p.X:self.cat_action('interact')
+        elif hit & p.B:self.cat_action('sit')
+        elif hit & p.LB:self.cat_action('groom')
+        elif hit & p.RB:self.cat_action('meow')
 
     def held_pad(self):
         p=self.pad
         if self.directory or self.atlas is not None or self.gameover:return
+        if p.crouch:self.keys.add('control')
         if p.run:self.keys.add('shift')
         if p.held & p.A:self.keys.add('space')
         if self.fly:
@@ -2445,11 +2966,7 @@ class Walk(ShowBase):
 
     def allowed(self,x,y):
         if not self.bounds:return True
-        inside=False
-        for a,b,c,d in self.edges[self.stage]:
-            if (b>y)!=(d>y) and x<a+(y-b)*(c-a)/(d-b):
-                inside=not inside
-        return inside
+        return inside_area(self.edges[self.stage],x,y)
 
     def slot(self):
         return self.save_dir/('story.json' if self.story else 'roam.json')
@@ -2525,7 +3042,9 @@ class Walk(ShowBase):
         if self.save_timer>=10:self.save_slot()
 
     def userExit(self):
-        if getattr(self,'playing',False):self.save_slot()
+        if getattr(self,'playing',False):
+            self.save_slot()
+            self.score.stop()
         super().userExit()
 
     def notice(self,message):
@@ -2581,6 +3100,7 @@ class Walk(ShowBase):
         if DEV_TERRITORY_KEYS:
             label+='\nF6 mode'+('   F7 open   F8 reset' if self.story else '')
         label+='\n'+clock_text(self.minutes)+(' AM' if self.minutes<720 else ' PM')+'    M  City map'
+        label+='    '+('RS' if self.pad.slot is not None else 'U')+' music'
         if not self.can_save:label+='\nSave unreadable - read only'
         elif self.gate_time:label+='\n'+self.gate_message
         if self.gate_label.getText()!=label:self.gate_label.setText(label)
@@ -2607,20 +3127,35 @@ class Walk(ShowBase):
         self.speedway=Speedway()
         self.wildlife=Wildlife();self.accept("f4",self.wildlife.toggle)
         self.hud=OnscreenText(parent=self.a2dTopLeft,pos=(.05,-.09),scale=.051,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87),mayChange=True)
-        self.help=OnscreenText(parent=self.a2dBottomLeft,text=' WASD move   Shift run    Space jump/hold to climb  Mouse orbit    Tab cursor    T traffic   H hazard   F3 fps  F4 wildlife  L skip time   B directory   1 track   2 square   3 gym   4 bank    F fly    E/Q height    R reset    Y kitty cam    Esc exit ',pos=(.04,.055),scale=.026,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87))
+        self.help=OnscreenText(parent=self.a2dBottomLeft,text=' WASD move   Shift run    Space jump/hold to climb  Mouse orbit    Tab cursor    T traffic   H hazard   Ctrl sneak   E interact   C sit   G groom   Q meow   B directory   F fly   E/Q height   R reset   Esc exit ',pos=(.04,.055),scale=.026,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87))
         self.pad=XboxPad()
         self.key_help=self.help.getText()
         self.pad_help=(' Xbox   LS move   RS look   RT run   A jump/climb   Y view   View map   Menu destinations'
-                       '   D-pad: Up fly   Down time   Left mode   Right chapter   LB/RB descend/ascend ')
+                       '   LT sneak   X interact   B sit   LB groom   RB meow   D-pad up fly ')
         if self.pad.read:self.taskMgr.add(self.poll_pad,'xbox-input',sort=-1)
         self.keys=set();self.last=None
         from panda3d.core import KeyboardButton
         self.buttons={c:KeyboardButton.asciiKey(c) for c in 'wasdeq'}
         self.buttons['space']=KeyboardButton.space()
+        self.buttons['control']=KeyboardButton.control()
+        self.action_keys=set()
+        self.interactions=[self.parked_actions]
+        self.calls=[]
+        self.call_index=0
+        from panda3d.core import Filename
+        for clip in ('neutral_1','curious_1','happy_1'):
+            path=Path(__file__).resolve().parent/'assets'/'audio'/'animals'/'yk'/(clip+'.wav')
+            if path.is_file():
+                sound=self.loader.loadSfx(Filename.fromOsSpecific(str(path)).getFullpath())
+                if sound:
+                    sound.setVolume(.62)
+                    self.calls.append(sound)
+        self.buttons.update({c:KeyboardButton.asciiKey(c) for c in 'cg'})
         for name in ('arrow_left','arrow_right','arrow_up','arrow_down','shift','lshift','rshift'):
             self.buttons[name]=getattr(KeyboardButton,name.replace('arrow_', ''))()
         self.accept('l',self.light)
         self.accept('shift-space',self.jump)
+        self.accept('control-space',self.jump)
         self.accept('r',lambda: self.reset() if self.atlas is None else None)
         self.accept('space',self.jump);self.accept('f',self.toggle)
         self.captured=False
@@ -2666,6 +3201,9 @@ class Walk(ShowBase):
                 X,Y,_=anchors[a,b,n]
                 self.discovery_sites.append((stop_id(p),X,Y))
         self.playing=check
+        self.score=AreaMusic(self)
+        self.banner=DistrictBanner(self)
+        self.accept('u',self.score.volume)
         if check:
             self.test_dir=tempfile.TemporaryDirectory()
             self.save_dir=Path(self.test_dir.name)
@@ -2714,6 +3252,7 @@ class Walk(ShowBase):
             if car is self.ride or car.speed<.35:continue
             if self.alt>.65 and foot_level(self.x,self.y)+self.alt>=car_deck(car,self.x,self.y,.56)-.08:continue
             if not touches_car(self.x,self.y,car.x,car.y,car.t):continue
+            self.cover=None;self.clear_pose()
             self.lives-=1
             self.immunity=4.
             if self.lives==0:
@@ -2856,7 +3395,7 @@ class Walk(ShowBase):
             clipped=clip(a,b,c,d)
             if not clipped:continue
             a,b,c,d=clipped
-            if name and w==4.1:
+            if name and w in (4.1,LINCOLN_W):
                 streets[name].append((hypot(c-a,d-b)*scale,a,b,c,d))
             steps=max(1,math.ceil(hypot(c-a,d-b)*scale/.009)) if self.bounds else 1
             u,v=(c-a)/steps,(d-b)/steps
@@ -3044,11 +3583,84 @@ class Walk(ShowBase):
             self.pin.show();self.pin.setPos((-65-x)*.00059,(y-206)*.00059-.012)
         else:self.pin.hide()
     def cat_cam(self):
-        if self.atlas is not None:return
+        if self.atlas is not None or self.cover:return
         if self.fly:return
         self.catview=not self.catview
         self.pitch=-10 if self.catview else -9
+    def clear_pose(self):
+        self.pose=''
+        self.groom_time=0.
+        self.sneaking=False
+
+    def parked_actions(self):
+        # Providers yield (distance, prompt, callback). Dynamic actors can
+        # register another provider without adding keyboard or gamepad bindings.
+        if not self.grounded or self.alt>.1 or self.ride:return
+        for a,b,w,d,u,v,kind in perches.get(prop_key(self.x,self.y),()):
+            dx,dy=self.x-a,self.y-b
+            along=dx*u+dy*v
+            across=dy*u-dx*v
+            if kind=='car' and abs(along)<.88 and d<=abs(across)<=d+1.05:
+                if blocked(self.x,self.y,.18) or on_fence(self.x,self.y):continue
+                if any(not self.allowed(a+dx*i/8,b+dy*i/8) or
+                       blocked(a+dx*i/8,b+dy*i/8,.16,skip_perches=True) or
+                       on_fence(a+dx*i/8,b+dy*i/8) for i in range(9)):continue
+                yield hypot(dx,dy),'Hide under car',lambda x=a,y=b:self.hide_under(x,y)
+            if kind in ('bench','picnic') and hypot(dx,dy)<1.85:
+                yield hypot(dx,dy),'Rest beside '+('bench' if kind=='bench' else 'table'),self.rest_here
+
+    def rest_here(self):
+        self.pose='sit'
+
+    def nearby_action(self):
+        if self.cover:return (0,'Come out',self.leave_cover)
+        if self.fly or self.gameover:return None
+        return min((item for provider in self.interactions for item in provider()),
+                   key=lambda item:item[0],default=None)
+
+    def hide_under(self,x,y):
+        self.clear_pose()
+        self.cover=(self.x,self.y)
+        self.safe_pos=self.cover
+        self.catview=False
+        self.x,self.y=x,y
+        self.alt=self.v=0
+        self.drift=(0.,0.)
+
+    def leave_cover(self):
+        x,y=self.cover
+        if any(touches_car(x,y,c.x,c.y,c.t) for c in self.traffic.cars):
+            self.notice('Wait for traffic')
+            return
+        self.x,self.y=x,y
+        self.cover=None
+
+    def cat_action(self,action):
+        if not self.playing or self.gameover or self.fly or self.directory or self.atlas is not None:return
+        if action=='meow':
+            if self.call_time>0:return
+            self.call_time=.8
+            self.call_origin=self.x,self.y
+            if self.calls:
+                self.calls[self.call_index%len(self.calls)].play()
+                self.call_index+=1
+            return
+        if action=='interact':
+            choice=self.nearby_action()
+            if choice:choice[2]()
+            else:self.notice('Nothing in reach')
+            return
+        if self.cover or not self.grounded or self.ride:return
+        if action=='sit':self.pose='' if self.pose else 'sit'
+        elif action=='groom':
+            self.pose='groom'
+            self.groom_time=3.2
+
     def reset(self):
+        self.cover=None
+        self.clear_pose()
+        self.call_time=0.
+        self.call_origin=(0,0)
         self.stamina=Stamina();self.sprinting=False
         self.catview=False
         self.facing=pi+.30;self.moving=False
@@ -3056,8 +3668,9 @@ class Walk(ShowBase):
         self.ride=None;self.drift=(0.,0.);self.grab_limit=-float('inf')
         self.yaw=pi+.30;self.pitch=-9;self.fly=False;self.note=''
     def jump(self):
-        if self.atlas is not None:return
+        if self.atlas is not None or self.cover:return
         if not self.fly and self.grounded and not self.gameover and not self.directory:
+            self.clear_pose()
             self.grab_limit=foot_level(self.x,self.y)+self.alt+4.32
             if self.ride:
                 self.drift=(self.ride.speed*cos(self.ride.t),self.ride.speed*sin(self.ride.t))
@@ -3065,7 +3678,8 @@ class Walk(ShowBase):
             self.v=6.85
             self.grounded=False
     def toggle(self):
-        if self.atlas is not None:return
+        if self.atlas is not None or self.cover:return
+        self.clear_pose()
         if self.fly and (blocked(self.x,self.y) or on_fence(self.x,self.y) or
                          any(touches_car(self.x,self.y,c.x,c.y,c.t) for c in self.traffic.cars)):
             self.note='Move to open ground to land';return
@@ -3104,8 +3718,14 @@ class Walk(ShowBase):
                 self.centered=self.win.movePointer(0,cx,cy)
             else:
                 self.centered=False
+        pressed=self.keys-self.action_keys
+        self.action_keys=self.keys.copy()
+        for key,action in [('e','interact'),('q','meow'),('c','sit'),('g','groom')]:
+            if key in pressed:self.cat_action(action)
         self.held_pad()
         self.advance(dt,elapsed)
+        self.score.update(elapsed)
+        self.banner.update(elapsed)
         return task.cont
     def advance(self,dt,elapsed=None):
         if self.atlas is not None or self.directory or self.gameover:return
@@ -3139,8 +3759,16 @@ class Walk(ShowBase):
         u=k('d')-k('a');v=k('w')-k('s')
         if not (u or v):u,v=self.pad.move
         heading=self.yaw
-        boost=self.stamina.sprint_time(dt,k('shift') and (u or v) and not self.fly)
+        self.call_time=max(0.,self.call_time-dt)
+        if self.cover:u=v=0
+        if u or v or not self.grounded or self.fly or self.ride or k('control'):self.clear_pose()
+        if self.pose=='groom':
+            self.groom_time=max(0.,self.groom_time-dt)
+            if not self.groom_time:self.pose='sit'
+        self.sneaking=bool(k('control') and self.grounded and not (self.cover or self.fly or self.ride))
+        boost=self.stamina.sprint_time(dt,k('shift') and (u or v) and not self.fly and not self.sneaking)
         speed=(18*dt*(2.4 if k('shift') else 1) if self.fly else 3.7*(dt+1.4*boost))/max(1,hypot(u,v))
+        if self.sneaking:speed*=.38
         dx=speed*(u*cos(heading)+v*sin(heading))
         dy=speed*(u*sin(heading)-v*cos(heading))
         dx+=dt*self.drift[0];dy+=dt*self.drift[1]
@@ -3169,7 +3797,7 @@ class Walk(ShowBase):
             # Allow a cat who dropped beside a bumper to leave the clearance zone.
             return (margin>0 and perch_top(self.x,self.y,margin)>feet+.065
                     and perch_top(a,b)<=feet+.065)
-        for j in range(steps):
+        for j in range(0 if self.cover else steps):
             if not self.fly and not self.grounded:
                 feet+=self.v*delta-6.5*delta**2
                 self.v-=13*delta
@@ -3241,7 +3869,10 @@ class Walk(ShowBase):
         if self.catview and not self.fly:
             self.camera.setPos(x,-y,floor_height(x,y)+.69+self.alt)
             self.kitty.body.hide()
-        if not self.fly and not self.catview:
+        if self.cover:
+            # Watch the parked car from above while hidden.
+            self.camera.setPos(x-.55*sin(self.yaw),-y-.55*cos(self.yaw),land(x,y)+5.5)
+        if not self.fly and not self.catview and not self.cover:
             # Orbit a point at shoulder height, keeping YK below the horizon.
             angle=math.radians(min(6,self.pitch)-11)
             z=floor_height(x,y)+.56+self.alt
@@ -3255,7 +3886,7 @@ class Walk(ShowBase):
                 if roof>=h and self.alt>2:break
                 self.camera.setPos(a,-b,h)
         self.sky.setPos(self.camera.getPos());self.clouds.setH(self.kitty.t*.36)
-        self.camera.setHpr(-math.degrees(self.yaw),self.pitch,0)
+        self.camera.setHpr(-math.degrees(self.yaw),-83 if self.cover else self.pitch,0)
         self.dot.setPos(.00059*(x-self.origin[0]),0,-.00059*(y-self.origin[1]));self.dot.setR(math.degrees(self.yaw if self.fly else self.facing))
         streets=sorted((dist(x,y,s),s[5]) for s in named(x,y))
         names=list(dict.fromkeys(n for d,n in streets if d<7)) or [streets[0][1]]
@@ -3286,7 +3917,13 @@ class Walk(ShowBase):
             if forward<0:continue
             close.append((distance+2*abs(dx*cos(self.yaw)+dy*sin(self.yaw)),name,distance))
         self.nearest.show()
-        if close:
+        choice=self.nearby_action()
+        if choice:
+            key='X' if self.pad.slot is not None else 'E'
+            self.nearest.setText('  '+('Hidden   ' if self.cover else '')+key+'   '+choice[1]+'  ')
+        elif self.pose or self.sneaking or self.call_time:
+            self.nearest.setText('  '+('Meow!' if self.call_time else 'Sneaking' if self.sneaking else 'Grooming' if self.pose=='groom' else 'Sitting')+'  ')
+        elif close:
             _,name,distance=min(close)
             self.nearest.setText(f'  {name}   /   {distance:.0f} m  ')
         else:self.nearest.setText('')
