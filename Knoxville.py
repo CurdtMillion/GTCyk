@@ -1392,6 +1392,12 @@ class Traffic:
                 self.cars.append(Driver(loop,d,self.rng.choice(self.colors),self.rng.uniform(7.6,10.5)))
         for car in self.cars:car.step(dt,self,None if fly else (x,y))
 
+def tree_shapes(key):
+    # Share each tree's dimensions between the scenery and wildlife.
+    rng=random.Random((key[0]+key[1]*50000)*TILE)
+    for x,y in trees_by[key]:
+        yield x,y,rng.uniform(5,12),rng.choice(['669a46','497d4a','82a849','517f37'])
+
 def grounds(key):
     global mesh
     mesh=Mesh()
@@ -1418,12 +1424,11 @@ def grounds(key):
                 scale=sign/hypot(x-a,y-b)
                 u=(y-b)*scale;v=(a-x)*scale
                 path(a+u,b+v,x+u,y+v,.77,'d6cebb',.072)
-    rng=random.Random(X+Y*50000)
-    for x,y in trees_by[key]:
+    for x,y,h,leaves in tree_shapes(key):
         yield
-        z=land(x,y);h=rng.uniform(5,12)
+        z=land(x,y)
         box(x,y,z-.4,.4,.4,h*.62,'765135')
-        round_shape(x,y,[(z+h*.37,0),(z+h*.51,h*.29),(z+h*.78,h*.32),(z+h*.96,h*.19),(z+h*1.04,0)],rng.choice(['669a46','497d4a','82a849','517f37']),8)
+        round_shape(x,y,[(z+h*.37,0),(z+h*.51,h*.29),(z+h*.78,h*.32),(z+h*.96,h*.19),(z+h*1.04,0)],leaves,8)
         round_shape(x,y,[(z+.045,h*.32),(z+.05,0)],'739755',9)
     for detail in details[key]:
         yield
@@ -1737,9 +1742,9 @@ def wildlife_ground(x,y):
     return ((1-max(u,v))*ground_vertex(i,j)+min(u,v)*ground_vertex(i+1,j+1)
             +abs(u-v)*ground_vertex(i+(u>v),j+(v>u))+.012)
 
-for group in trees_by.values():
-    for X,Y in group:
-        habitats[garden_cell(X,Y)].append(('squirrel',X,Y,0))
+for tree_key in trees_by:
+    for X,Y,tree_h,_ in tree_shapes(tree_key):
+        habitats[garden_cell(X,Y)].append(('squirrel',X,Y,tree_h))
         habitats[garden_cell(X,Y)].append(('bird',X,Y,0))
 for group in yards.values():
     for kind,X,Y,T,_ in group:
@@ -1854,6 +1859,8 @@ class Critter:
         self.phase=index*2.39
     def place(self,site):
         self.site=site;self.root.show()
+        self.body.show()
+        if self.kind=='squirrel':self.crown=site[3]*.72
         self.a,self.b,self.u,self.v,self.length=wild_lane(site)
         self.pos=self.length*self.rng.uniform(.57,.96)
         self.goal=self.pos;self.height=0.;self.state='graze';self.timer=self.rng.uniform(.4,2.4)
@@ -1911,12 +1918,15 @@ class Critter:
             self.height=max(0,self.height-2.7*dt)
             if self.height==0:self.state='return';self.goal=self.length*.83
         if self.state=='climb':
-            self.height=min(1.85,self.height+dt*3.4)
-            if self.height>=1.85:self.state='perch'
+            self.height=min(self.crown,self.height+dt*5.2)
+            if self.height>=self.crown:
+                self.state='perch'
+                self.timer=3.5
         if self.state in ('perch','hide') and self.timer<0 and distance>7:
             self.state='descend' if self.height else 'return';self.goal=self.length*.78
+        if self.state=='descend' and distance<6:self.state='climb'
         if self.state=='descend':
-            self.height=max(0,self.height-dt*2.2)
+            self.height=max(0,self.height-dt*3.5)
             if not self.height:self.state='return'
         climbing=self.state in ('climb','perch','descend')
         hop=abs(sin(self.stride))*(.16 if rabbit else .065) if moving and not self.height else 0
@@ -1931,7 +1941,9 @@ class Critter:
             self.body.setY(.165)
         else:self.body.setY(0)
         self.body.setScale(.001 if self.state=='hide' else 1)
-        if self.state=='hide':self.shadow.setAlphaScale(0)
+        if self.state=='perch':self.body.hide()
+        elif climbing:self.body.show()
+        if self.state=='hide' or climbing:self.shadow.setAlphaScale(0)
         self.head.setP(13 if self.state=='freeze' else -39*max(0,sin(t*4)) if self.state=='graze' else 0)
         self.head.setH(19*sin(3*t) if not moving else 0)
         if self.tail:self.tail.setP(8*sin(6*t) if rabbit else 15*sin(t*3)+(-40 if moving else 0))
@@ -2186,11 +2198,28 @@ TERRITORIES=(
                   (-6,95),(-6,9),(-98,9)), 'gate_1'),
     ('Water Works',((-188,-105),(9,-108),(9,-54),(101,-54),(101,194),
                     (97,305),(0,297),(-190,271)), 'gate_2'),
-    ('Downtown',((-281,-201),(8,-203),(9,-120),(193,-120),(196,90),
-                 (320,89),(318,503),(493,504),(494,922),(-281,925)), 'gate_3'),
-    ('Raceway',((-1240,-365),(-760,-365),(-760,-302),(12,-302),(12,-252),
-                (202,-252),(203,80),(328,80),(328,390),(498,290),(504,932),
-                (-420,937),(-420,415),(-776,415),(-776,128),(-1240,128)), 'gate_4'),
+    ('Northside',((-281,-492),(8,-492),(8,-252),(192,-252),(196,90),
+                  (104,95),(104,312),(-191,312),(-191,121),(-281,121)), 'gate_3'),
+    ('Gym District',((-281,-492),(8,-492),(8,-252),(192,-252),(196,90),
+                      (196,516),(100,516),(100,605),(-191,605),(-191,408),(-281,408)), 'gate_4'),
+    ('Downtown',((-281,-492),(8,-492),(8,-252),(192,-252),(196,89),
+                 (320,89),(318,503),(493,504),(494,922),(-281,925)), 'gate_5'),
+    ('East Side',((-281,-492),(8,-492),(8,-252),(202,-252),(202,-105),
+                  (812,-105),(812,294),(1460,294),(1460,933),(-281,933)), 'gate_6'),
+    ('West Parks',((-281,-492),(8,-492),(8,-252),(202,-252),(202,-105),
+                   (812,-105),(812,294),(1460,294),(1460,933),(-1610,933),
+                   (-1610,134),(-365,134),(-365,-303),(-281,-303)), 'gate_7'),
+    ('Raceway',((-281,-492),(8,-492),(8,-252),(202,-252),(202,-105),
+                (812,-105),(812,294),(1460,294),(1460,955),(-1610,955),
+                (-1610,111),(-1300,111),(-1300,-411),(-281,-411)), 'gate_8'),
+    ('South Side',((-281,-492),(8,-492),(8,-252),(202,-252),(202,-105),
+                   (812,-105),(812,294),(1460,294),(1460,955),(820,955),
+                   (820,1900),(-1610,1900),(-1610,111),(-1300,111),
+                   (-1300,-411),(-281,-411)), 'gate_9'),
+    ('Industrial',((-1610,-875),(820,-875),(820,120),(2330,120),(2330,2200),
+                   (-1610,2200)), 'gate_10'),
+    ('Outskirts',((-2400,-1300),(1220,-1300),(1220,-420),(3100,-420),
+                  (3100,2560),(300,2560),(300,3200),(-2400,3200)), 'gate_11'),
     ('All Knoxville',None,None),
 )
 
@@ -2247,8 +2276,12 @@ class Walk(ShowBase):
         self.__dict__.pop('origin',None)
         try:
             data=json.loads(self.slot().read_text(encoding='utf8'))
-            if data['version']!=1:raise ValueError
             stage=data['stage']
+            if data['version']==1:
+                # Preserve all accessible ground from the five original territories.
+                if type(stage)!=int or not 0<=stage<5:raise ValueError
+                stage=(0,1,4,7,11)[stage]
+            elif data['version']!=2:raise ValueError
             if type(stage)!=int or not 0<=stage<len(TERRITORIES):raise ValueError
             x,y=data['position']
             if not (-3100<=x<=3900 and -1800<=y<=4200):raise ValueError
@@ -2268,7 +2301,7 @@ class Walk(ShowBase):
 
     def save_slot(self):
         if not self.can_save:return
-        data=dict(version=1,stage=self.stage,position=self.safe_pos,
+        data=dict(version=2,stage=self.stage,position=self.safe_pos,
                   visited=sorted(self.visited),tiles=sorted(self.explored))
         try:
             self.save_dir.mkdir(parents=True,exist_ok=True)
@@ -2315,7 +2348,7 @@ class Walk(ShowBase):
         return True
 
     def dev_gate(self,key):
-        if not self.playing or self.directory or self.gameover or self.taskMgr.hasTaskNamed('title-intro'):return
+        if self.atlas is not None or not self.playing or self.directory or self.gameover or self.taskMgr.hasTaskNamed('title-intro'):return
         if key=='f6':
             self.save_slot()
             self.story=not self.story
@@ -2343,7 +2376,7 @@ class Walk(ShowBase):
         self.gate_time=max(0,self.gate_time-dt)
         label='FREE ROAM'
         if self.story:
-            label='STORY  /  '+TERRITORIES[self.stage][0]
+            label=f'CH {self.stage+1:02}/12  /  '+TERRITORIES[self.stage][0]
             if self.bounds:
                 edge=min(dist(self.x,self.y,line) for line in self.edges[self.stage])
                 label+='\n'+('Boundary ahead' if edge<8 else 'Next: '+TERRITORIES[self.stage+1][0])
@@ -2352,6 +2385,7 @@ class Walk(ShowBase):
         label+=f'\nBusinesses {shops}/{len(self.shop_keys)}'
         if DEV_TERRITORY_KEYS:
             label+='\nF6 mode'+('   F7 open   F8 reset' if self.story else '')
+        label+='\nM  City map'
         if not self.can_save:label+='\nSave unreadable - read only'
         elif self.gate_time:label+='\n'+self.gate_message
         if self.gate_label.getText()!=label:self.gate_label.setText(label)
@@ -2386,7 +2420,7 @@ class Walk(ShowBase):
             self.buttons[name]=getattr(KeyboardButton,name.replace('arrow_', ''))()
         self.accept('l',self.light)
         self.accept('shift-space',self.jump)
-        self.accept('r',self.reset)
+        self.accept('r',lambda: self.reset() if self.atlas is None else None)
         self.accept('space',self.jump);self.accept('f',self.toggle)
         self.captured=False
         self.accept('tab',self.capture)
@@ -2438,6 +2472,9 @@ class Walk(ShowBase):
         if check:self.load_slot()
         self.panel=OnscreenText(parent=self.aspect2d,pos=(-.93,.69),scale=.053,align=TextNode.ALeft,fg=(1,.96,.8,1),bg=(.03,.1,.15,.98),mayChange=True)
         self.panel.setBin('fixed',10);self.panel.hide()
+        self.atlas=None
+        self.accept('m',self.city_map)
+        self.accept('z',self.change_map_scale)
         self.accept('b',self.directory_toggle)
         for key,step in [('arrow_down',1),('arrow_up',-1),('arrow_left',-10),('arrow_right',10)]:
             self.accept(key,self.select,[step])
@@ -2456,6 +2493,7 @@ class Walk(ShowBase):
         self.nearest=OnscreenText(parent=self.a2dBottomCenter,pos=(0,.16),scale=.046,fg=(1,.89,.64,1),bg=(.04,.12,.18,.9),mayChange=True)
         self.taskMgr.add(self.tick,'walk')
     def traffic_mode(self):
+        if self.atlas is not None:return
         if self.directory:return
         if self.gameover:
             self.lives=9;self.gameover=False;self.reset()
@@ -2464,6 +2502,7 @@ class Walk(ShowBase):
         self.immunity=3.
         self.status=''
     def switch_traffic(self):
+        if self.atlas is not None:return
         if self.gameover:return
         self.traffic.toggle()
         if not self.traffic.enabled:self.danger=False
@@ -2497,6 +2536,7 @@ class Walk(ShowBase):
         self.showfps=not self.showfps
         self.setFrameRateMeter(self.showfps)
     def light(self):
+        if self.atlas is not None:return
         if self.directory:return
         self.mode=(self.mode+1)%3
         self.sky.removeNode()
@@ -2510,10 +2550,186 @@ class Walk(ShowBase):
         global lighting
         lighting=self.mode
         stream(self.x,self.y)
+    def change_map_scale(self):
+        if self.atlas is None or not self.bounds:return
+        self.atlas.removeNode()
+        self.draw_atlas(not self.atlas_local)
+
+    def city_map(self):
+        if self.atlas is not None:
+            self.atlas.removeNode()
+            for node in self.atlas_hidden:node.show()
+            self.atlas_hidden=[]
+            self.atlas=None
+            self.centered=False
+            return
+        if not self.playing or self.directory or self.gameover or self.taskMgr.hasTaskNamed('title-intro'):return
+        self.atlas_hidden=[node for node in self.aspect2d.getChildren() if not node.isHidden()]
+        for node in self.atlas_hidden:node.hide()
+        self.draw_atlas(bool(self.bounds))
+
+    def draw_atlas(self,local_view):
+        from panda3d.core import CardMaker
+        self.atlas_local=local_view
+        self.atlas=root=self.aspect2d.attachNewNode('city atlas')
+        root.setDepthTest(False)
+        root.setDepthWrite(False)
+        card=CardMaker('atlas background')
+        card.setFrame(-5,5,-2,2)
+        bg=root.attachNewNode(card.generate())
+        bg.setColor(.024,.063,.103,1)
+        bg.setBin('fixed',200)
+        root.setScale(min(1,self.getAspectRatio()/1.52))
+        gold=(1,.8,.26,1)
+        pale=(.78,.94,.96,1)
+        dim=(.45,.56,.64,1)
+        mint=(.34,.91,.78,1)
+        def text_at(x,z,msg,size,color):
+            node=OnscreenText(parent=root,text=msg,pos=(x,z),scale=size,
+                align=TextNode.ALeft,fg=color)
+            node.setBin('fixed',206)
+        cx,cy,scale=400,1200,.00026
+        if local_view:
+            xs,ys=zip(*self.bounds)
+            cx,cy=(min(xs)+max(xs))/2,(min(ys)+max(ys))/2
+            scale=min(1.56/(max(xs)-min(xs)),1.32/(max(ys)-min(ys)))
+        west,east=cx-.91/scale,cx+.91/scale
+        north,south=cy-.78/scale,cy+.78/scale
+        def point(x,y):
+            return (-.55+(x-cx)*scale,0,.01-(y-cy)*scale)
+        def clip(a,b,c,d):
+            # Trim lines at the map frame before drawing the legend and chapters.
+            lo,hi=0.,1.
+            for pos,delta,start,end in ((a,c-a,west,east),(b,d-b,north,south)):
+                if not delta:
+                    if not start<=pos<=end:return None
+                    continue
+                u,v=sorted(((start-pos)/delta,(end-pos)/delta))
+                lo,hi=max(lo,u),min(hi,v)
+                if hi<=lo:return None
+            return a+lo*(c-a),b+lo*(d-b),a+hi*(c-a),b+hi*(d-b)
+        def draw(paths,color,width,layer):
+            pen=LineSegs()
+            pen.setThickness(width)
+            pen.setColor(*color)
+            for line in paths:
+                clipped=clip(*line)
+                if not clipped:continue
+                a,b,c,d=clipped
+                pen.moveTo(*point(a,b))
+                pen.drawTo(*point(c,d))
+            root.attachNewNode(pen.create()).setBin('fixed',layer)
+        grid=next(n for n in (25,50,100,200,500,1000) if n*scale>=.105)
+        draw([(i*grid,north,i*grid,south) for i in range(math.ceil(west/grid),math.ceil(east/grid))]+
+             [(west,i*grid,east,i*grid) for i in range(math.ceil(north/grid),math.ceil(south/grid))],
+             (.06,.13,.18,1),1,201)
+        streets=defaultdict(list)
+        roads_by_access=[[],[]]
+        for a,b,c,d,w,name in segments:
+            if not name and w!=14:continue
+            clipped=clip(a,b,c,d)
+            if not clipped:continue
+            a,b,c,d=clipped
+            if name and w==4.1:
+                streets[name].append((hypot(c-a,d-b)*scale,a,b,c,d))
+            steps=max(1,math.ceil(hypot(c-a,d-b)*scale/.009)) if self.bounds else 1
+            u,v=(c-a)/steps,(d-b)/steps
+            for j in range(steps):
+                x,y=a+j*u,b+j*v
+                roads_by_access[self.allowed(x+u/2,y+v/2)].append((x,y,x+u,y+v))
+        draw(roads_by_access[0],(.25,.33,.40,1),1,202)
+        draw(roads_by_access[1],pale,2.5 if local_view else 1.6,203)
+        if self.bounds:
+            preview=self.edges[self.stage+1] or outline([(-3100,-1800),(3900,-1800),(3900,4200),(-3100,4200)])
+            draw(preview,mint,2,204)
+            draw(self.edges[self.stage],gold,3,205)
+        x,y=self.x,self.y
+        r=.018/scale
+        draw([(x-r,y,x+r,y),(x,y-r,x,y+r)],(1,.36,.18,1),4,206)
+        X,_,Z=point(x,y)
+        text_at(X+.024,Z+.018,'YK',.039,gold)
+        # Reserve screen space for YK, then place landmarks before street labels.
+        used=[(X-.034,Z-.04,X+.105,Z+.072)]
+        metric=TextNode('label metrics')
+        def caption(msg,x,z,size,color,vertical=False):
+            w,h=metric.calcWidth(msg)*size+.026,size*1.42
+            if vertical:w,h=h,w
+            box=(x-w/2,z-h/2,x+w/2,z+h/2)
+            l,b,r,t=box
+            if (l< -1.45 or r>.346 or b<-.76 or t>.78 or
+                any(l<R and r>L and b<T and t>B for L,B,R,T in used)):
+                return False
+            label=OnscreenText(parent=root,text=msg,scale=size,fg=color,
+                bg=(.024,.063,.103,.96),align=TextNode.ACenter)
+            used.append(box)
+            label.setPos(x-.32*size if vertical else x,z if vertical else z-.32*size)
+            if vertical:label.setRoll(90)
+            label.setBin('fixed',207)
+            return True
+
+        landmarks=[(25,-14,'Home'),(-65,206,'Water tower'),(242,762,'Courthouse'),
+                   (-990,-34,'Raceway'),(24,529,'Anytime Fitness'),(-30,160,'Water Works'),
+                   (272,834,'Marion County Bank'),(238,843,'Grand Theater'),
+                   (253,902,'Library'),(-1002,1619,'Hospital'),(-2003,1320,'Marion County Park'),
+                   (-1166,2938,'Airport'),(-939,243,'Youngs Park'),(-534,2253,'Walmart'),
+                   (-204,-405,'Northstar'),(-1459,461,'Veterans Park')]
+        for a,b,name in landmarks:
+            if not (west<a<east and north<b<south):continue
+            x,_,z=point(a,b)
+            color=gold if self.allowed(a,b) else dim
+            # When YK is standing on a site her marker takes priority.
+            if hypot(X-x,Z-z)<.035:
+                if name=='Home':caption(name,x,z-.083,.038,color)
+                continue
+            if any(caption(name,x,z+offset,.038,color) for offset in (.048,-.05)):
+                radius=.009/scale
+                draw([(a-radius,b,a+radius,b)],color,5,206)
+
+        limit=16 if local_view else 7
+        def priority(name):
+            return (not any(word in name for word in ('Rock Island','Roche','Main Street','Lincoln')),
+                    -sum(row[0] for row in streets[name]))
+        for name in sorted(streets,key=priority):
+            if not limit:break
+            short=name
+            for word,abbr in [('North ','N '),('South ','S '),('East ','E '),('West ','W '),
+                              (' Street',' St'),(' Avenue',' Ave'),(' Road',' Rd'),(' Drive',' Dr')]:
+                short=short.replace(word,abbr)
+            if sum(row[0] for row in streets[name])<.17:continue
+            for length,a,b,c,d in sorted(streets[name],reverse=True)[:12]:
+                x,_,z=point((a+c)/2,(b+d)/2)
+                vertical=abs(d-b)>abs(c-a)
+                color=pale if self.allowed((a+c)/2,(b+d)/2) else dim
+                if any(caption(short,x+(off if vertical else 0),z+(0 if vertical else off),
+                               .033,color,vertical) for off in (.044,-.044)):
+                    limit-=1
+                    break
+        text_at(-1.46,.866,'KNOXVILLE    /    IOWA',.062,pale)
+        text_at(-.03,.87,'NORTH  ^',.036,dim)
+        text_at(.46,.873,'CHAPTERS' if self.story else 'FREE ROAM',.054,gold)
+        for i,(name,_,_) in enumerate(TERRITORIES):
+            color=pale
+            if self.story:
+                color=gold if i==self.stage else mint if i==self.stage+1 else dim if i>self.stage else pale
+            text_at(.46,.74-i*.101,f'{i+1:02}    {name}',.047,color)
+        text_at(.46,-.57,f'City explored   {100*len(self.explored)/len(CITY_TILES):.1f}%',.043,pale)
+        text_at(.46,-.66,f'Visited   {len(self.visited)} / {len(self.stop_keys)}',.043,pale)
+        text_at(-1.46,-.89,'Open roads',.041,pale)
+        if self.bounds:
+            text_at(-1.13,-.89,'Locked roads',.041,dim)
+            text_at(-.76,-.89,'Current border',.041,gold)
+            text_at(-.36,-.89,'Next chapter',.041,mint)
+        if self.bounds:
+            text_at(.46,-.79,'Z   Whole city' if local_view else 'Z   Fit territory',.043,mint)
+        text_at(-.41,.87,f'Grid  {grid} m',.036,dim)
+        text_at(.46,-.89,'M  /  Esc    Close map',.043,gold)
+
     def close_or_exit(self):
+        if self.atlas is not None:return self.city_map()
         if self.directory:self.directory_toggle()
         else:self.userExit()
     def directory_toggle(self):
+        if self.atlas is not None:return
         self.directory=not self.directory
         if self.directory:
             for _,_,node in self.signs:node.hide()
@@ -2532,6 +2748,7 @@ class Walk(ShowBase):
     def go(self):
         if self.directory:self.travel(self.selection)
     def travel(self,index):
+        if self.atlas is not None:return
         if not self.allowed(*self.stops[index][:2]):
             self.directory=False
             self.panel.hide()
@@ -2600,6 +2817,7 @@ class Walk(ShowBase):
             self.pin.show();self.pin.setPos((-65-x)*.00059,(y-206)*.00059-.012)
         else:self.pin.hide()
     def cat_cam(self):
+        if self.atlas is not None:return
         if self.fly:return
         self.catview=not self.catview
         self.pitch=-10 if self.catview else -9
@@ -2611,6 +2829,7 @@ class Walk(ShowBase):
         self.ride=None;self.drift=(0.,0.);self.grab_limit=-float('inf')
         self.yaw=pi+.30;self.pitch=-9;self.fly=False;self.note=''
     def jump(self):
+        if self.atlas is not None:return
         if not self.fly and self.grounded and not self.gameover and not self.directory:
             self.grab_limit=foot_level(self.x,self.y)+self.alt+4.32
             if self.ride:
@@ -2619,6 +2838,7 @@ class Walk(ShowBase):
             self.v=6.85
             self.grounded=False
     def toggle(self):
+        if self.atlas is not None:return
         if self.fly and (blocked(self.x,self.y) or on_fence(self.x,self.y) or
                          any(touches_car(self.x,self.y,c.x,c.y,c.t) for c in self.traffic.cars)):
             self.note='Move to open ground to land';return
@@ -2652,14 +2872,14 @@ class Walk(ShowBase):
                 cx,cy=self.win.getXSize()//2,self.win.getYSize()//2
                 pointer=self.win.getPointer(0)
                 dx,dy=pointer.getX()-cx,pointer.getY()-cy
-                if self.centered and not self.directory:self.orbit(dx,dy)
+                if self.centered and self.atlas is None and not self.directory:self.orbit(dx,dy)
                 self.centered=self.win.movePointer(0,cx,cy)
             else:
                 self.centered=False
         self.advance(dt)
         return task.cont
     def advance(self,dt):
-        if self.directory or self.gameover:return
+        if self.atlas is not None or self.directory or self.gameover:return
         k=self.keys.__contains__
         self.yaw+=(k('arrow_right')-k('arrow_left'))*dt*1.95
         self.pitch=clamp(self.pitch+(k('arrow_up')-k('arrow_down'))*dt*68,-87,87)
@@ -2855,13 +3075,17 @@ if __name__=='__main__':
             animal=next(a for a in wild.animals if a.kind==species and a.site)
             app.x,app.y=animal.point()
             animal.tick(app,0,.01);assert animal.state=='freeze'
-            for frame in range(144):animal.tick(app,frame/60,1/60)
+            for frame in range(225 if species=='squirrel' else 144):animal.tick(app,frame/60,1/60)
             assert animal.state==expected,(species,animal.state)
-            if species=='squirrel':assert animal.height>1.8
+            if species=='squirrel':
+                assert animal.height==animal.site[3]*.72 and animal.body.isHidden()
+                app.x,app.y=animal.point()
+                for frame in range(300):animal.tick(app,frame/60,1/60)
+                assert animal.body.isHidden()
             if species=='bird':assert animal.height>3
             app.x+=25
             for frame in range(600):animal.tick(app,frame/60,1/60)
-            assert animal.state in ('graze','wander') and animal.height==0
+            assert animal.state in ('graze','wander') and animal.height==0 and not animal.body.isHidden()
         app.reset();wild.toggle();wild.update(app,.08)
         assert not any(a.site for a in wild.animals)
         wild.toggle();app.mode=2;wild.update(app,.01)
@@ -2900,12 +3124,35 @@ if __name__=='__main__':
             assert app.allowed(-65,206) and not app.complete_goal('gate_1')
             app.dev_gate('f6');app.dev_gate('f6')
             assert app.stage==1 and not app.allowed(221,811)
-            app.dev_gate('f7');app.travel(2)
-            assert app.x==242 and not app.allowed(-990,-34)
-            app.dev_gate('f7');app.travel(1)
-            assert app.x==-992
-            app.dev_gate('f7');app.dev_gate('f7')
-            assert app.bounds is None
+            app.city_map()
+            app.dev_gate('f7');app.travel(1);app.advance(.04)
+            assert app.stage==1 and app.x==app.y==0
+            shot('chapter_map')
+            app.close_or_exit()
+            for stage,site in enumerate([(-204,-405),(24,529),(221,811),(1369,562),
+                                          (-939,243),(-990,-34),(-1002,1619),(1601,2043),
+                                          (-2003,1320),(-2584,2815)],2):
+                assert not app.allowed(*site),stage
+                app.dev_gate('f7')
+                assert app.stage==stage and app.allowed(*site)
+                for line in app.edges[stage-1]:
+                    a,b,c,d=line
+                    for j in range(11):
+                        assert app.allowed((a*(10-j)+c*j)/10,(b*(10-j)+d*j)/10) or min(
+                            dist((a*(10-j)+c*j)/10,(b*(10-j)+d*j)/10,e) for e in app.edges[stage])<.001
+                if stage==4:
+                    app.travel(2);assert app.x==242
+                if stage==7:
+                    app.travel(1);assert app.x==-992
+            app.dev_gate('f7')
+            assert app.bounds is None and app.stage==11
+            for old_stage,new_stage in enumerate((0,1,4,7,11)):
+                app.slot().write_text(json.dumps(dict(version=1,stage=old_stage,position=[0,0],
+                    tiles=[survey_tile(0,0)],visited=[stop_id(app.stops[0])])))
+                app.load_slot()
+                assert app.stage==new_stage and app.explored and app.visited
+                app.save_slot();app.load_slot()
+                assert app.stage==new_stage
             app.dev_gate('f8');app.dev_gate('f8')
             assert app.stage==0 and app.x==app.y==0
             app.dev_gate('f6');app.advance(.01)
