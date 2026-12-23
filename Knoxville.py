@@ -1511,6 +1511,100 @@ def stream(x,y):
         if cold and distance<75:
             run_slice(key,small,float('inf'))
         elif time.perf_counter()>=deadline or not run_slice(key,small,deadline):break
+# The oval and its stands are reserved for racing, including the infield.
+def at_speedway(x,y,pad=0):
+    return -1170-pad<x<-810+pad and -300-pad<y<37+pad
+
+def sprint_model(number,paint,accent):
+    global mesh
+    old=mesh;mesh=Mesh()
+    ink='1a2131';chrome='adb8c4'
+    # Local +X is the direction of travel. Both sides have open wheels.
+    box(-.26,0,.29,2.24,.85,.53,paint)
+    box(.87,0,.31,1.12,.69,.43,paint)
+    box(1.08,0,.74,.69,.47,.11,ink)
+    box(-1.33,0,.33,.5,.67,.45,accent)
+    box(-.25,0,.82,.95,.72,.19,ink)
+    box(-.22,0,1.5,1.12,.82,.09,chrome)
+    round_shape(-.24,0,[(1.02,.13),(1.18,.24),(1.38,.18),(1.44,0)],accent,10)
+    box(-.044,0,1.19,.11,.35,.13,'252a38')
+    box(-.58,0,1.01,.12,.5,.39,ink)
+    for side in (-1,1):
+        for u in (-.77,.25):box(u,.39*side,.78,.064,.072,1.13,chrome)
+        box(-.18,.45*side,.52,1.49,.05,.14,accent)
+        box(-.32,.65*side,.24,1.36,.074,.07,chrome)
+        for j in range(4):box(.41+.14*j,.392*side,.51,.074,.085,.35,chrome)
+        box(-.4,.74*side,1.76,1.97,.062,.94,paint)
+        box(-.4,.78*side,1.82,1.98,.025,.105,accent)
+        box(-.4,.78*side,2.60,2,.03,.08,ink)
+        sign_at(-.4,.808*side,1.99,0 if side>0 else pi,str(number),1.5,.77,'ffffff')
+        box(1.55,.71*side,.29,.55,.045,.35,paint)
+    for x,z,w,d,slope,c in [(-.4,2.22,1.95,1.46,.32,accent),(1.55,.44,.55,1.4,.26,paint)]:
+        for j in (-1,1):
+            pts=[(x+i*w/2,k*d/2,z-i*w*slope/2+j*.032) for i,k in [(-1,-1),(1,-1),(1,1),(-1,1)]]
+            mesh.face(c,*pts)
+    for X,r,width in [(-1.02,.48,.48),(1.03,.333,.23)]:
+        box(X,0,r-.04,.09,1.94,.08,chrome)
+        for side in (-1,1):
+            def rim(j,Y,R):
+                angle=j*pi/8
+                return X+R*cos(angle),side*Y,r+R*sin(angle)
+            outer=.94+width/2
+            for j in range(16):
+                for y1,y2,r1,r2,col in [(outer-width,outer,r,r,'202127'),(outer,outer,r,r*.55,'15161c'),
+                    (outer,outer+.015,r*.55,r*.39,chrome),(outer+.015,outer+.02,r*.39,0,ink),
+                    (outer-width,outer-width,r,0,ink)]:
+                    mesh.face(col,rim(j,y1,r1),rim(j+1,y1,r1),rim(j+1,y2,r2),rim(j,y2,r2),l=.8+.18*sin(j*pi/8))
+    root=mesh.finish()
+    mesh=Mesh()
+    mesh.face('37211c',*((X,Y,.017) for X,Y in [(-1.7,-.66),(-1.3,-1.14),(1.2,-1.02),(1.9,-.54),(1.9,.54),(1.2,1.02),(-1.3,1.14),(-1.7,.66)]))
+    shadow=mesh.finish();shadow.reparentTo(root)
+    shadow.setTransparency(True);shadow.setAlphaScale(.42);shadow.setDepthWrite(False)
+    mesh=old
+    return root
+
+class Speedway:
+    def __init__(self):
+        self.cars=[];self.active=False;self.clock=0.
+        # Use the centerline that builds the dirt surface. Smooth the joins.
+        points=next(q[:] for _,k,q in roads if k=='raceway')
+        if points[0]==points[-1]:points.pop()
+        for _ in range(3):
+            points=[(x+(a-x)*f,y+(b-y)*f) for (x,y),(a,b) in zip(points,points[1:]+points[:1]) for f in (.25,.75)]
+        self.points=points+[points[0]];self.arc=[0.]
+        for a,b in zip(self.points,self.points[1:]):self.arc.append(self.arc[-1]+math.dist(a,b))
+        self.length=self.arc[-1]
+        self.start=min(self.arc[:-1],key=lambda d:math.dist(self.point(d),(-990,-33)))
+        self.root=scene_root.attachNewNode('Sprint car field')
+        self.root.hide()
+    def point(self,d):
+        d%=self.length
+        i=bisect.bisect_right(self.arc,d)-1
+        a,b=self.points[i];x,y=self.points[i+1]
+        f=(d-self.arc[i])/(self.arc[i+1]-self.arc[i])
+        return a+f*(x-a),b+f*(y-b)
+    def pose(self,d,lane):
+        x,y=self.point(d);a,b=self.point(d-3);c,e=self.point(d+3)
+        t=math.atan2(e-b,c-a)
+        return x-lane*sin(t),y+lane*cos(t),t
+    def update(self,x,y,dt):
+        self.active=at_speedway(x,y,215)
+        if not self.active:
+            self.root.hide();return
+        if not self.cars:
+            from types import SimpleNamespace
+            for j,(num,col,trim) in enumerate([(17,'ca3530','ffdb36'),(8,'2862bc','65e9ff'),(71,'5d3197','ea86fc'),
+                (23,'208253','caff49'),(9,'ec611e','282634'),(44,'273349','ebef4f'),(3,'b72e73','f7acbb'),(56,'167b96','fff6d8')]):
+                node=sprint_model(num,col,trim);node.reparentTo(self.root)
+                self.cars.append(SimpleNamespace(node=node,lane=-6.0 if j%2==0 else 1.3,
+                    offset=[0,-6,-25,-35,-79,-86,-182,-192][j],speed=34 if j%2==0 else 37))
+        self.root.show();self.clock+=dt
+        for c in self.cars:
+            d=self.start+c.offset+c.speed*self.clock
+            c.x,c.y,c.t=self.pose(d,c.lane)
+            c.node.setPos(c.x,-c.y,8.23)
+            c.node.setH(-math.degrees(c.t))
+
 def raceway():
     global mesh
     mesh=Mesh()
@@ -1671,7 +1765,7 @@ def wild_lane(site):
         a,b=x+pad*u,y+pad*v
         for j in range(25):
             X,Y=a+j*.25*u,b+j*.25*v
-            if any(dist(X,Y,r)<r[4]+.55 for r in roads):break
+            if not open_field(X,Y) or any(dist(X,Y,r)<r[4]+.55 for r in roads):break
             if any(-.15<(X-A)*C+(Y-B)*S<N+.15 and abs((Y-B)*C-(X-A)*S)<1.74 for A,B,C,S,N in drives):break
             if on_fence(X,Y) or hits_prop(X,Y,.23) or perch_top(X,Y,.3)>-float('inf'):break
             if any(abs((X-A)*C+(Y-B)*S)<w+.24 and abs((Y-B)*C-(X-A)*S)<d+.24
@@ -1761,7 +1855,7 @@ class Critter:
         self.a,self.b,self.u,self.v,self.length=wild_lane(site)
         self.pos=self.length*self.rng.uniform(.57,.96)
         self.goal=self.pos;self.height=0.;self.state='graze';self.timer=self.rng.uniform(.4,2.4)
-        self.direction=1;self.stride=0
+        self.direction=self.rng.choice((-1,1));self.stride=0
     def point(self):
         return self.a+self.pos*self.u,self.b+self.pos*self.v
     def tick(self,app,time,dt):
@@ -1843,54 +1937,95 @@ class Critter:
             if bird:w.setR(side*(49*sin(t*33) if self.height else 37))
             else:w.setP(18*sin(self.stride+side*.25) if moving or climbing else 0)
 
+# Random meadow candidates are generated only for nearby 48 m cells.
+wild_water=defaultdict(list)
+for color,tri in areas:
+    if color not in ('569bc1','999993'):continue
+    cols,rows=zip(*tri)
+    for i in range(int(min(cols)//48),int(max(cols)//48)+1):
+        for j in range(int(min(rows)//48),int(max(rows)//48)+1):wild_water[i,j].append(tri)
+
+def open_field(x,y):
+    if at_speedway(x,y,10) or not (-3090<x<3890 and -1790<y<4190):return False
+    for tri in wild_water.get(garden_cell(x,y),()):
+        signs=[(x-a)*(d-b)-(y-b)*(c-a) for (a,b),(c,d) in zip(tri,tri[1:]+tri[:1])]
+        if min(signs)>=0 or max(signs)<=0:return False
+    return True
+
 class Wildlife:
+    RANGE=86
     def __init__(self):
         self.animals=[];self.time=0;self.last=None;self.mode=None;self.enabled=True;self.pending=[]
-        for kind,n in [('squirrel',3),('rabbit',3),('bird',6),('butterfly',5),('firefly',12)]:
-            for _ in range(n):self.animals.append(Critter(kind,len(self.animals)))
+        self.rng=random.Random(1612 if check else None)
+        self.seed=self.rng.getrandbits(40)
+        self.fields=lru_cache(maxsize=90)(self.field_sites)
+        for kind,n in [('squirrel',4),('rabbit',4),('bird',10),('butterfly',6),('firefly',14)]:
+            for _ in range(n):
+                a=Critter(kind,len(self.animals));a.range=(42 if _<n//2 else self.RANGE);a.rng.seed(self.rng.getrandbits(40))
+                a.phase=self.rng.uniform(0,20);self.animals.append(a)
+    def field_sites(self,i,j):
+        rng=random.Random(self.seed+i*134567+j*97)
+        return [('field',i*48+rng.uniform(1,47),j*48+rng.uniform(1,47),1) for _ in range(8)]
+    def clear(self):
+        self.last=None;self.pending=[]
+        for a in self.animals:a.root.hide();a.site=None
     def toggle(self):
-        self.enabled=not self.enabled;self.last=None
-        for animal in self.animals:animal.root.hide();animal.site=None
+        self.enabled=not self.enabled;self.clear()
     def update(self,app,dt):
         if not self.enabled:return
         self.time+=dt;x,y=app.x,app.y
-        if self.last is None or self.mode!=app.mode or math.dist(self.last,(x,y))>9:
+        if at_speedway(x,y) or app.alt>95:
+            if self.last is not None:self.clear()
+            return
+        if self.last is None or self.mode!=app.mode or math.dist(self.last,(x,y))>10:
             self.last=(x,y);self.mode=app.mode
             i,j=garden_cell(x,y);sites=defaultdict(list)
-            for a in range(i-1,i+2):
-                for b in range(j-1,j+2):
-                    for site in habitats.get((a,b),()):
+            for a in range(i-2,i+3):
+                for b in range(j-2,j+3):
+                    for site in (*habitats.get((a,b),()),*self.fields(a,b)):
                         d=hypot(x-site[1],y-site[2])
-                        if d<48:sites[site[0]].append((d,site))
-            for rows in sites.values():rows.sort()
-            used=set()
+                        if d>=self.RANGE or d<5 or at_speedway(site[1],site[2],10):continue
+                        score=d+self.rng.uniform(0,24)
+                        if site[0]=='field':
+                            sites['bird'].append((score+6,site))
+                            sites['garden'].append((score+12,site))
+                        else:sites[site[0]].append((score,site))
+            for rows in sites.values():rows.sort(reverse=True)
+            self.used=set()
             for animal in self.animals:
                 site=animal.site
                 if not site:continue
-                if not self.active(animal.kind) or hypot(x-site[1],y-site[2])>52:
+                if not self.active(animal.kind) or hypot(x-site[1],y-site[2])>animal.range+4:
                     animal.root.hide();animal.site=None
-                else:used.add((animal.kind,site))
+                else:self.used.add(site)
             self.pending=[]
             for animal in self.animals:
                 k=animal.kind
                 if animal.site or not self.active(k):continue
                 group='garden' if k in ('butterfly','firefly') else k
-                self.pending.append((animal,sites[group]))
-            self.used=used
-        # Spread new route checks over frames as YK enters a different neighborhood.
+                self.pending.append((animal,[(score,site) for score,site in sites[group]
+                    if hypot(x-site[1],y-site[2])<animal.range]))
         if self.pending:
-            deadline=time.perf_counter()+.001 if not check else float('inf')
+            deadline=time.perf_counter()+.0008 if not check else float('inf')
             while self.pending and time.perf_counter()<deadline:
-                animal,rows=self.pending[0];k=animal.kind
+                animal,rows=self.pending[0]
                 if not rows:self.pending.pop(0);continue
-                _,site=rows.pop(0)
-                if (k,site) in self.used or wild_lane(site) is None:continue
-                animal.place(site);self.used.add((k,site));self.pending.pop(0)
+                _,site=rows.pop()
+                if site in self.used or wild_lane(site) is None:continue
+                if site[0]=='field' and animal.kind!='bird':
+                    _,X,Y,_=site
+                    if blocked(X,Y,2.1) or not open_field(X,Y):continue
+                animal.place(site);animal.age=0;animal.sleep=0
+                self.used.add(site);self.pending.pop(0)
         for a in self.animals:
             if not a.site:continue
-            d=hypot(x-a.site[1],y-a.site[2])
-            a.root.setScale(clamp((49-d)/9,0,1))
-            if d<49:a.tick(app,self.time,dt)
+            d=hypot(x-a.site[1],y-a.site[2],app.alt)
+            a.age+=dt;a.sleep+=dt
+            if d>=a.range:
+                a.root.hide();a.sleep=0;continue
+            if d>36 and a.sleep<.06 and a.age>.3:continue
+            a.root.show();a.root.setScale(min(1,(a.range-d)/12,a.age*3+.025))
+            a.tick(app,self.time,a.sleep);a.sleep=0
     def active(self,k):
         if k=='firefly':return self.mode!=0
         if k=='rabbit':return True
@@ -2059,6 +2194,7 @@ class Walk(ShowBase):
         fog=Fog('haze');fog.setColor(.71,.86,.97);fog.setExpDensity(.0032);self.render.setFog(fog)
         landscape()
         self.haze=fog;self.mode=0;self.sky,self.clouds=sky(0);self.kitty=Kitty();self.catview=False
+        self.speedway=Speedway()
         self.wildlife=Wildlife();self.accept("f4",self.wildlife.toggle)
         self.hud=OnscreenText(parent=self.a2dTopLeft,pos=(.05,-.09),scale=.051,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87),mayChange=True)
         self.help=OnscreenText(parent=self.a2dBottomLeft,text=' WASD move   Shift run    Space jump/hold to climb  Mouse orbit    Tab cursor    T traffic   H hazard   F3 fps  F4 wildlife  L lighting   B directory   1 track   2 square   3 gym   4 bank    F fly    E/Q height    R reset    Y kitty cam    Esc exit ',pos=(.04,.055),scale=.026,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87))
@@ -2125,7 +2261,7 @@ class Walk(ShowBase):
     def check_traffic(self,dt):
         self.immunity=max(0,self.immunity-dt)
         if not self.danger or self.fly or self.immunity>0 or self.gameover:return
-        for car in self.traffic.cars:
+        for car in (self.traffic.cars+self.speedway.cars if self.speedway.active else self.traffic.cars):
             if car is self.ride or car.speed<.35:continue
             if self.alt>.65 and foot_level(self.x,self.y)+self.alt>=car_deck(car,self.x,self.y,.56)-.08:continue
             if not touches_car(self.x,self.y,car.x,car.y,car.t):continue
@@ -2208,7 +2344,7 @@ class Walk(ShowBase):
                     self.x,self.y=x,y;self.yaw=math.atan2(a-x,y-b);self.facing=self.yaw
                     self.note=n if len(n)<43 else n[:40]+'...'
                     self.arrival=x,y
-                    if index==1:self.x,self.y,self.yaw,self.facing=-992,-32,pi/2,pi/2
+                    if index==1:self.x,self.y,self.yaw,self.facing=-992,-47,2.68,2.68
                     return
     def update_map(self,x,y):
         if hasattr(self,'origin') and hypot(x-self.origin[0],y-self.origin[1])<60:return
@@ -2378,6 +2514,7 @@ class Walk(ShowBase):
 
         stream(x,y)
         self.bankclock.update(x,y)
+        self.speedway.update(x,y,dt)
         self.check_traffic(dt);x,y=self.x,self.y
         health=''
         if self.danger:
@@ -2489,6 +2626,22 @@ if __name__=='__main__':
         app.mode=0;wild.update(app,.01)
         assert not any(a.kind=='firefly' and a.site for a in wild.animals)
         print('Wildlife escape, return, lighting and toggle passed')
+        app.travel(2);app.advance(.05)
+        assert any(a.site and a.kind=='bird' for a in wild.animals)
+        app.travel(1);app.advance(0)
+        assert not any(a.site for a in wild.animals)
+        assert app.speedway.active and len(app.speedway.cars)==8
+        shot('sprints')
+        for j in range(550):
+            app.speedway.update(app.x,app.y,.05)
+            assert all(at_speedway(c.x,c.y) for c in app.speedway.cars)
+            for j,c in enumerate(app.speedway.cars):
+                assert all(hypot(c.x-b.x,c.y-b.y)>4 for b in app.speedway.cars[:j])
+        assert app.speedway.clock*34>app.speedway.length
+        print('Sprint car lap and separation passed')
+        app.reset();app.advance(.01)
+        assert not app.speedway.active and any(a.site for a in wild.animals)
+        print('Square wildlife and raceway exclusion passed')
         # Board a moving vehicle, stay on through braking and a turn, then leap off.
         app.reset();app.keys.clear()
         app.traffic.toggle();app.traffic.toggle()
