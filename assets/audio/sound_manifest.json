@@ -1,0 +1,106 @@
+{
+  "yk/neutral_1": {
+    "file": "animals/yk/neutral_1.wav",
+    "duration": 0.65
+  },
+  "yk/neutral_2": {
+    "file": "animals/yk/neutral_2.wav",
+    "duration": 0.73
+  },
+  "yk/curious_1": {
+    "file": "animals/yk/curious_1.wav",
+    "duration": 0.48
+  },
+  "yk/curious_2": {
+    "file": "animals/yk/curious_2.wav",
+    "duration": 0.54
+  },
+  "yk/happy_1": {
+    "file": "animals/yk/happy_1.wav",
+    "duration": 0.4
+  },
+  "yk/happy_2": {
+    "file": "animals/yk/happy_2.wav",
+    "duration": 0.45
+  },
+  "yk/annoyed_1": {
+    "file": "animals/yk/annoyed_1.wav",
+    "duration": 0.8
+  },
+  "yk/annoyed_2": {
+    "file": "animals/yk/annoyed_2.wav",
+    "duration": 0.9
+  },
+  "yk/distress_1": {
+    "file": "animals/yk/distress_1.wav",
+    "duration": 1.15
+  },
+  "yk/distress_2": {
+    "file": "animals/yk/distress_2.wav",
+    "duration": 1.29
+  },
+  "big_whiskers/neutral": {
+    "file": "animals/big_whiskers/neutral.wav",
+    "duration": 0.85
+  },
+  "big_whiskers/suspicious": {
+    "file": "animals/big_whiskers/suspicious.wav",
+    "duration": 0.65
+  },
+  "big_whiskers/angry": {
+    "file": "animals/big_whiskers/angry.wav",
+    "duration": 1.1
+  },
+  "dog/bark": {
+    "file": "animals/dog/bark.wav",
+    "duration": 0.4
+  },
+  "dog/growl": {
+    "file": "animals/dog/growl.wav",
+    "duration": 1.3
+  },
+  "dog/whine": {
+    "file": "animals/dog/whine.wav",
+    "duration": 0.8
+  },
+  "raccoon/chatter": {
+    "file": "animals/raccoon/chatter.wav",
+    "duration": 1.1
+  },
+  "raccoon/grumble": {
+    "file": "animals/raccoon/grumble.wav",
+    "duration": 0.8
+  },
+  "squirrel/alarm": {
+    "file": "animals/squirrel/alarm.wav",
+    "duration": 0.85
+  },
+  "squirrel/chatter": {
+    "file": "animals/squirrel/chatter.wav",
+    "duration": 1.2
+  },
+  "pigeon/coo": {
+    "file": "animals/pigeon/coo.wav",
+    "duration": 1.4
+  },
+  "crow/caw": {
+    "file": "animals/crow/caw.wav",
+    "duration": 0.65
+  },
+  "songbird/chirp": {
+    "file": "animals/songbird/chirp.wav",
+    "duration": 0.75
+  },
+  "yk/hiss": {
+    "file": "animals/yk/hiss.wav",
+    "duration": 0.9
+  },
+  "yk/purr": {
+    "file": "animals/yk/purr.wav",
+    "duration": 3.0
+  },
+  "big_whiskers/hiss": {
+    "file": "animals/big_whiskers/hiss.wav",
+    "duration": 1.1
+  }
+}
