@@ -1,0 +1,1 @@
+Prototype synthesized animal sounds, not field recordings. Mono 44.1 kHz 16-bit PCM WAV. Extract into assets/audio/ so animals/ is under that folder. Resolve sound IDs using sound_manifest.json; play one sound at the start of each subtitle line and hold the subtitle for hold_seconds. Example JSON is illustrative, not an implemented engine integration. No external samples used.

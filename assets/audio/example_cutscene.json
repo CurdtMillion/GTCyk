@@ -1,0 +1,29 @@
+{
+  "id": "fowl_play_briefing",
+  "lines": [
+    {
+      "speaker": "Big Whiskers",
+      "subtitle": "You must be Yellow Kitty.",
+      "sound": "big_whiskers/neutral",
+      "hold_seconds": 3
+    },
+    {
+      "speaker": "Yellow Kitty",
+      "subtitle": "Depends who's asking.",
+      "sound": "yk/curious_1",
+      "hold_seconds": 2.5
+    },
+    {
+      "speaker": "Big Whiskers",
+      "subtitle": "There is a chicken that needs liberating.",
+      "sound": "big_whiskers/suspicious",
+      "hold_seconds": 4
+    },
+    {
+      "speaker": "Yellow Kitty",
+      "subtitle": "What's my cut?",
+      "sound": "yk/neutral_2",
+      "hold_seconds": 2.5
+    }
+  ]
+}
