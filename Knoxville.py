@@ -3072,7 +3072,11 @@ class Walk(ShowBase):
         return self.save_dir/('story.json' if self.story else 'roam.json')
 
     def load_slot(self,new=False):
-        if self.mission:self.mission.hide()
+        if self.mission:
+            self.mission.hide()
+            self.mission.patrol.reset()
+            self.mission.time=0
+        self.street_life.reset()
         self.hp=100.;self.heal_delay=0.;self.lookout=False
         self.saved_room=None
         self.seen_outside=False
@@ -3276,7 +3280,9 @@ class Walk(ShowBase):
         t,r=porches[home_lot]
         x,y=homes[home_lot][:2]
         register_interiors(self.interiors,(x+(r+1.45)*cos(t),y+(r+1.45)*sin(t)))
-        self.interactions=[self.parked_actions,self.interiors.actions]
+        from neighborhood import StreetLife
+        self.street_life=StreetLife(self,globals())
+        self.interactions=[self.parked_actions,self.interiors.actions,self.street_life.actions]
         self.calls=[]
         self.call_index=0
         from panda3d.core import Filename
@@ -3622,6 +3628,11 @@ class Walk(ShowBase):
                     limit-=1
                     break
         if self.mission and self.mission.available():
+            if self.welcome:
+                bx,_,bz=point(-6.9,self.mission.patrol.y)
+                friend=OnscreenText(parent=root,text='BW',scale=.043,fg=(.55,1,.93,1),
+                    shadow=(0,0,0,1),pos=(bx,bz+.038))
+                friend.setBin('fixed',213)
             target=self.mission.target()
             if target:
                 mx,_,mz=point(*target)
@@ -4037,6 +4048,7 @@ class Walk(ShowBase):
         if self.story and self.seen_outside and self.mission is None:
             from welcome import Welcome
             self.mission=Welcome(self,globals())
+        self.street_life.update(dt)
         if self.mission:self.mission.update(dt)
         if self.crossing:return task.cont
         self.update_interaction_prompt(dt)

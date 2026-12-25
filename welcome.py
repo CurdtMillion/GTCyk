@@ -30,8 +30,8 @@ INTRO=[
  (BW,"The dog up on Roche chased me back here twice. He knows my scent.",'angry'),
  (YK,"He likes me. My human slips him bacon through the fence.",'happy_1'),
  (BW,"Look for three scratches on the pole. That's how Finch shows me which way he went.",'neutral'),
- (YK,"I'll check the pole. You stay here in case he comes back.",'curious_1'),
- (BW,"Fine. But if anybody asks, I'm guarding the garbage.",'neutral')]
+ (YK,"I'll check the pole. Can you watch the street in case he comes back?",'curious_1'),
+ (BW,"I'll patrol Roche. Find me by the bin if you pick up his trail.",'neutral')]
 RETURN=[
  (YK,"His marks pointed west. I found this caught in a tree.",'neutral_1'),
  (BW,"Let me see the edge. Is there a little bite out of it?",'suspicious'),
@@ -56,6 +56,8 @@ def ease(x):
 class Welcome:
     def __init__(self,a,g):
         self.a,self.g=a,g
+        from neighborhood import Patrol
+        self.patrol=Patrol(self)
         self.actor=g['Kitty'](tabby=True)
         self.state=SimpleNamespace(interiors=SimpleNamespace(active=False),fly=False,catview=False,
           cover=None,sprinting=False,v=0,ride=None,moving=False,sneaking=False,groom_time=0,call_time=0)
@@ -117,10 +119,11 @@ class Welcome:
         return TARGETS[self.a.welcome]
     def hide(self):
         for n in (self.actor.body,self.actor.shadow,self.mark,self.clue,self.tag,self.pin,self.prompt):n.hide()
-    def pose(self,dt,x,y,height=0,mode='sit',walking=False):
+    def pose(self,dt,x,y,height=0,mode='sit',walking=False,heading=None,running=False):
         a=self.a;s=self.state
         s.x,s.y,s.alt,s.pose,s.moving=x,y,height,mode,walking
-        s.facing=atan2(a.x-x,y-a.y)
+        s.sprinting=running
+        s.facing=atan2(a.x-x,y-a.y) if heading is None else heading
         self.actor.update(s,dt)
         if height>.1:self.actor.shadow.hide()
         self.actor.mark.hide()
@@ -130,8 +133,11 @@ class Welcome:
         if self.available() and a.welcome in (2,3) and a.tree and a.tree[:2]==TREE and a.alt>=a.tree[-1]:
             return 0,"Take Finch's tag",lambda:self.progress(4)
         if not self.available() or not a.grounded or a.alt>.45 or a.ride:return
-        d=hypot(a.x-POST[0],a.y-POST[1])
-        if d<(1.15 if a.welcome==5 else 2.15) and a.welcome in (0,4,5):
+        d=hypot(a.x-POST[0],a.y-self.patrol.y)
+        if a.welcome in (1,2,3,5) and d<1.9 and not self.patrol.depart:
+            if hypot(a.x+8.425,a.y+15.57)<min(d,.95):return
+            return d,'Talk to Big Whiskers',self.patrol.chat_here
+        if d<2.15 and a.welcome in (0,4) and self.patrol.y==POST[1]:
             return d,'Talk to Big Whiskers',self.talk
         if a.welcome==1:
             d=hypot(a.x+5.15,a.y+72.75)
@@ -143,6 +149,7 @@ class Welcome:
         a.crossing=Dialogue(self,lines)
     def progress(self,i):
         a=self.a;a.welcome=i
+        if i in (1,5):self.patrol.depart_home()
         if i==2:a.notice('Three scratches point west. Something shines in that tree.')
         if i==4:
             self.tag.hide()
@@ -153,11 +160,14 @@ class Welcome:
         a=self.a
         if not self.available() or a.crossing or a.directory or a.atlas is not None:
             self.hide();return
+        if self.time==0 and a.welcome in (1,2,3,5):
+            self.patrol.y=-24.
+            self.patrol.goal=-34.
+            self.patrol.speed=1.9
         self.time+=dt
         d=hypot(a.x-POST[0],a.y-POST[1])
-        if d<75:
-            if not a.welcome:self.pose(dt,*BIN,1.)
-            else:self.pose(dt,*POST)
+        if a.welcome:self.patrol.tick(dt)
+        elif d<75:self.pose(dt,*BIN,1.)
         else:self.actor.body.hide();self.actor.shadow.hide()
         if a.welcome in (1,2,3) and d<85:self.clue.show()
         else:self.clue.hide()
@@ -198,6 +208,7 @@ class Dialogue:
         self.hidden=[n for n in (a.hud,a.map,a.meter.root,a.help,a.health,a.nearest,a.prompt_label,a.banner.root) if not n.isHidden()]
         for n in self.hidden:n.hide()
         for _,_,n in a.signs:n.hide()
+        a.street_life.hide()
         mission.hide()
         self.view=(a.yaw,a.pitch,a.facing,a.catview)
         a.catview=False;a.moving=False;a.clear_pose();a.sneaking=False
