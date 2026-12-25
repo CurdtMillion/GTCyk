@@ -219,26 +219,75 @@ class TitleIntro:
 
     def show_menu(self):
         if self.menu:return
+        self.page='main';self.selection=0
         self.menu=True;self.display(self.art);self.fade(.12);self.caption.setText('');self.skip.hide()
         font={'text_font':self.font} if self.font else {}
-        for label,z,cmd in [('START NEW GAME',-.48,self.start),('LOAD SAVED GAME',-.68,self.no_save)]:
+        for index,z in enumerate((-.48,-.68)):
+            label='';cmd=lambda i=index:self.choose(i)
             b=DirectButton(parent=self.stage,text=label,text_scale=.067,text_fg=(1,.93,.77,1),frameColor=(.045,.048,.06,.97),frameSize=(-.57,.57,-.075,.075),pos=(-.83,0,z),relief=1,command=cmd,**font)
             b.setBin('fixed',105);self.buttons.append(b)
         self.notice=OnscreenText(parent=self.stage,text='',pos=(-.83,-.85),scale=.04,fg=(1,.85,.55,1),mayChange=True)
-        self.notice.setBin('fixed',105)
-        self.app.accept('enter',self.start);self.app.accept('escape',self.app.userExit)
+        self.notice.setBin('fixed',106)
+        self.app.accept('enter',lambda:self.choose(self.selection))
+        self.app.accept('escape',self.back)
+        for key in ('arrow_up','arrow_down'):self.app.accept(key,self.move)
+        self.refresh()
 
-    def no_save(self):self.notice.setText('No save system implemented yet.')
+    def refresh(self):
+        labels={'main':('START NEW GAME','LOAD SAVED GAME'),
+                'load':('LOAD STORY','LOAD FREE ROAM')}[self.page]
+        for i,b in enumerate(self.buttons):
+            b['text']=labels[i]
+            b['text_fg']=(1,.74,.21,1) if i==self.selection else (1,.93,.77,1)
+            b['frameColor']=(.17,.13,.08,.99) if i==self.selection else (.045,.048,.06,.97)
+        existing=(self.app.save_dir/'story.json').exists()
+        message='New Game backs up your current Story.' if existing else ''
+        self.notice.setText('Esc / B   Back' if self.page=='load' else message)
 
-    def start(self):
-        a=self.app;a.taskMgr.remove('title-intro');self.music.stop();self.root.destroy()
+    def move(self):
+        self.selection=1-self.selection
+        self.refresh()
+
+    def back(self):
+        if self.page=='main':return self.app.userExit()
+        self.page='main';self.selection=0;self.refresh()
+
+    def choose(self,i):
+        if self.page=='load':return self.start('story' if i==0 else 'roam')
+        if i==0:return self.start('new')
+        self.page='load'
+        self.selection=0
+        self.refresh()
+
+    def start(self,mode='new'):
+        import shutil
+        from uuid import uuid4
+        if not self.menu or not self.app.taskMgr.hasTaskNamed('title-intro'):return
+        a=self.app
+        a.story=mode!='roam'
+        new=mode=='new'
+        if new and a.slot().exists():
+            try:shutil.copy2(a.slot(),a.save_dir/('story-backup-'+uuid4().hex+'.json'))
+            except OSError:
+                self.notice.setText('Backup failed. Story unchanged.')
+                return
+        a.load_slot(new=new)
+        if not new and (a.fresh_home or not a.can_save):
+            self.notice.setText('No readable save for this mode. Esc / B   Back')
+            return
+        a.taskMgr.remove('title-intro');self.music.stop();self.root.destroy()
         a.camLens.setFov(*self.original_fov)
         a.camLens.setNear(self.original_near)
         a.haze.setExpDensity(self.original_fog)
         a.kitty.shadow.show()
-        a.reset();a.keys.clear();a.kitty.body.show();self.overlay.show()
+        a.keys.clear();a.kitty.body.show();self.overlay.show()
         for node in self.hud:node.show()
         for key,(fn,args) in self.bindings.items():a.accept(key,fn,args)
         a.accept('space',a.jump);a.accept('escape',a.close_or_exit);a.accept('enter',a.go)
         if not a.captured:a.capture()
+        a.playing=True
+        if new:
+            a.interiors.enter(a.interiors.registry['yk_home'],opening=True)
+            a.save_slot()
+        else:a.begin_resume()
         a.taskMgr.add(a.tick,'walk')

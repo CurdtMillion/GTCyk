@@ -7,7 +7,7 @@ Map data included below under ODbL 1.0, https://opendatacommons.org/licenses/odb
 Additional locations: USDOT National Address Database and public business directories.
 Elevation: USGS 3DEP. Roof and foliage estimates: USDA NAIP via USGS.
 Buildings use simplified footprints. Road-facing edges are trimmed for lane clearance.
-Additional building outlines from OpenStreetMap. Facades, paths and lot details are illustrative.
+Additional building osutlines from OpenStreetMap. Facades, paths and lot details are illustrative.
 """
 import sys, math, random, json, base64, zlib
 from pathlib import Path
@@ -69,10 +69,22 @@ from functools import lru_cache
 def shade_rgb(c,l):
     return tuple(min(1,int(c[j:j+2],16)*l/255) for j in (0,2,4))
 
+# Explicit RGBA channels for world meshes, including the sky and both cats.
+def world_rgba_format():
+    from panda3d.core import GeomVertexArrayFormat, InternalName
+    array=GeomVertexArrayFormat()
+    array.addColumn(InternalName.getVertex(),3,Geom.NTFloat32,Geom.CPoint)
+    array.addColumn(InternalName.getColor(),4,Geom.NTFloat32,Geom.CColor)
+    fmt=GeomVertexFormat()
+    fmt.addArray(array)
+    return GeomVertexFormat.registerFormat(fmt)
+
+WORLD_RGBA=world_rgba_format()
+
 class Mesh:
     def __init__(self):
         self.signs=[];self.glow=[]
-        self.data=GeomVertexData('world',GeomVertexFormat.getV3c4(),Geom.UHStatic)
+        self.data=GeomVertexData('world',WORLD_RGBA,Geom.UHStatic)
         self.pos=GeomVertexWriter(self.data,'vertex')
         self.col=GeomVertexWriter(self.data,'color')
         self.tri=GeomTriangles(Geom.UHStatic)
@@ -766,7 +778,9 @@ def street_detail(kind,x,y,*args):
 for X,Y in [(231,727),(251,727),(231,796),(251,796),(143,703),(256,820)]:
     details[cell(X,Y)].append(('bench',X,Y,0))
 
-corner=min(range(len(homes)),key=lambda i:hypot(homes[i][0]-25.11,homes[i][1]+13.66))
+# Negative X is west and negative Y is north of Roche & Rock Island.
+home_lot=161
+east_lot=390
 def door_side(x,y,t):
     a,b,c,e,*_=min(named(x,y),key=lambda s:dist(x,y,s))
     U=c-a;V=e-b;k=clamp(((x-a)*U+(y-b)*V)/(U*U+V*V),0,1)
@@ -782,7 +796,7 @@ def building(i):
     h=6 if works else 3 if w*d<68 else rng.choice([3.65,3.8,4,6.25])
     z=land(x,y)
     color='b27759' if works else rng.choice(palette)
-    if i in (corner,161):
+    if i in (east_lot,home_lot):
         h=3.55
         color='ffffff'
     def p(a,b,c):return x+a*cos(t)-b*sin(t),y+a*sin(t)+b*cos(t),z+c
@@ -821,14 +835,14 @@ def building(i):
             box(x+(radius+u)*U-v*V,y+(radius+u)*V+v*U,z+height,W,D,H,col,theta)
         if radius+3<gap-4:
             if hypot(x,y)<235:
-                trim='287879' if i==corner else ['364e66','8c453d','386253','665776'][i%4]
+                trim='8c453d' if i==home_lot else ['364e66','8c453d','386253','665776'][i%4]
                 porch(.16,0,.32,.07,1.25,2.05,trim)
                 porch(.21,0,1.46,.05,.85,.68,'456478')
                 porch(.25,.45,1.22,.1,.085,.09,'e8bd65')
                 porch(.15,-1,1.88,.27,.21,.36,'fff4d6')
                 porch(.15,-1,2.24,.33,.29,.08,'35404c')
                 porch(.85,0,.345,.69,1.11,.025,'985536')
-                if i==corner:
+                if i==home_lot:
                     # Paw-print mat and a water dish for YK.
                     for a,b,r in [(.74,0,.145),(.96,0,.064),(.91,-.17,.059),(.91,.17,.059)]:
                         X=x+(radius+a)*U-b*V;Y=y+(radius+a)*V+b*U
@@ -964,7 +978,7 @@ def home_turf():
             add('mail',gap-5.25,side*2.55,i)
             block(A,B,.44,.28,angle)
             break
-        if (i%3==0 or i==corner) and clear_site(*pt(-6.3,0),1.6):
+        if (i%3==0 or i==home_lot) and clear_site(*pt(-6.3,0),1.6):
             add('picnic',-6.3,0,i)
             perch(*pt(-6.3,0),1.68,2,angle,'picnic')
     # One run of overhead lines along the residential side of Roche.
@@ -982,6 +996,8 @@ def home_turf():
         block(X,Y,.25,.25)
         prev=X,Y
 home_turf()
+details[cell(-5.9,-15)].append(('bin',-5.9,-15,0,161))
+perch(-5.9,-15,.72,.66,0,'bin')
 
 def index_solids():
     for rows in details.values():
@@ -1019,7 +1035,7 @@ def index_roofs():
         if i in fronts or i==1985:continue
         works=i in commercial or -118<x<-10 and 99<y<182 or hypot(x+104,y-209)<5
         h=6 if works else 3 if w*d<68 else random.Random(i+44).choice([3.65,3.8,4,6.25])
-        if i in (corner,161):h=3.55
+        if i in (east_lot,home_lot):h=3.55
         if works or w*d>425:add(x,y,w+.5,d+.5,t,land(x,y)+h+.38)
         else:add(x,y,w+.8,d+.86,t,land(x,y)+h-.12,min(3,d*.21)+.12)
 index_roofs()
@@ -2412,7 +2428,7 @@ class Wildlife:
         return self.mode==0 or (self.mode==1 and k!='butterfly')
 
 class Kitty:
-    def __init__(self):
+    def __init__(self,tabby=False):
         self.body=scene_root.attachNewNode('Yellow Kitty')
         self.stride=0;self.eyes=[];self.tailballs=[]
         self.legs=[];self.t=0;self.x=self.y=0
@@ -2424,7 +2440,29 @@ class Kitty:
             round_shape(0,0,[(sin(j*pi/10),cos(j*pi/10)) for j in range(-5,6)],color,14)
             p=mesh.finish();p.reparentTo(parent);p.setScale(w,d,h);p.setPos(x,y,z)
             return p
-        gold='ffb633';cream='fff1cd'
+        gold,cream=('828388','e6ddca') if tabby else ('ffb633','fff1cd')
+        if tabby:
+            self.body.setName('Big Whiskers')
+            self.body.setScale(1.26)
+            for j in (-1,0,1):
+                ball(self.head,j*.056,.122,.133,.018,.023,.061,'373740')
+            for side in (-1,1):
+                brow=ball(self.head,side*.095,.166,.061,.068,.024,.017,'353437')
+                brow.setR(-side*17)
+                for j in (-1,0,1):
+                    stripe=ball(self.body,side*.153,j*.105,.345,.04,.021,.09,'45444c')
+                    stripe.setP(13)
+                    root=(side*.067,.205,-.063+j*.007)
+                    tip=(side*.315,.222,-.071+j*.053)
+                    center=[(u+v)/2 for u,v in zip(root,tip)]
+                    whisker=ball(self.head,*center,.003,.128,.003,'fff6dc')
+                    whisker.lookAt(*tip)
+            scar=ball(self.head,.124,.155,-.026,.006,.009,.047,'c48478')
+            scar.setR(27)
+            # Keep the strap and tag together as the neck moves between poses.
+            self.collar=self.body.attachNewNode('collar')
+            ball(self.collar,0,0,0,.19,.157,.063,'943e31')
+            ball(self.collar,0,.158,-.049,.042,.014,.046,'dda246')
         self.torso=ball(self.body,0,0,.30,.19,.34,.18,gold)
         # A little cartoon asterisk tucked beneath the raised tail.
         self.mark=self.body.attachNewNode('tail marking')
@@ -2433,6 +2471,7 @@ class Kitty:
             line=ball(self.mark,0,-.008,0,.0038,.003,.017,'753c37')
             line.setR(angle)
         self.shadow=ball(scene_root,0,0,0,.22,.38,.008,'1c2123')
+        if tabby:self.shadow.setScale(.31,.48,.009)
         self.shadow.setTransparency(True);self.shadow.setDepthWrite(False)
         self.shadow.setAlphaScale(.34)
         ball(self.head,0,0,0,.235,.19,.208,gold)
@@ -2443,12 +2482,22 @@ class Kitty:
             # Mesh.face negates map Y. Convert head-local coordinates once.
             def ear_face(color,*points):
                 mesh.face(color,*[(x,-y,z) for x,y,z in points])
-            for q in [(a,b,c),(d,c,b),(a,c,d),(a,d,b)]:ear_face(gold,*q)
-            ear_face('f48680',(s*.105,.034,.143),(s*.19,.023,.124),(s*.194,.016,.255))
+            if tabby and s<0:
+                tip=(s*.18,.012,.28)
+                nick=(s*.162,.019,.22)
+                rim=(s*.206,.01,.238)
+                for q in [(a,b,rim),(a,rim,nick),(a,nick,tip),(d,tip,nick),(d,nick,rim),(d,rim,b),(a,tip,d),(a,d,b)]:ear_face(gold,*q)
+                ear_face('ae7970',(s*.104,.035,.142),(s*.187,.028,.126),(s*.168,.027,.212))
+            else:
+                for q in [(a,b,c),(d,c,b),(a,c,d),(a,d,b)]:ear_face(gold,*q)
+                ear_face('ae7970' if tabby else 'f48680',(s*.105,.034,.143),(s*.19,.023,.124),(s*.194,.016,.255))
             p=mesh.finish();p.reparentTo(self.head)
             eye=self.head.attachNewNode('eye');eye.setPos(s*.094,.168,.018)
             self.eyes.append(eye)
-            ball(eye,0,0,0,.035,.022,.05,'282236')
+            if tabby:
+                ball(eye,0,0,0,.041,.022,.031,'f6c249')
+                ball(eye,0,.013,0,.012,.014,.03,'201f28')
+            else:ball(eye,0,0,0,.035,.022,.05,'282236')
             ball(eye,s*.008,.021,.018,.011,.008,.014,'ffffff')
             ball(self.head,s*.046,.175,-.059,.06,.032,.051,cream)
             for k in (-1,1):
@@ -2458,11 +2507,13 @@ class Kitty:
                 self.legs.append((leg,s,k))
         ball(self.head,0,.209,-.036,.029,.016,.019,'dc6974')
         for j in range(13):
-            self.tailballs.append(ball(self.tail,0,0,0,.049,.05,.061,cream if j>10 else ('dc761b' if j in (4,8) else gold)))
+            self.tailballs.append(ball(self.tail,0,0,0,.049,.05,.061,cream if j>10 else (('3f3d45' if tabby else 'dc761b') if j in (4,8) else gold)))
     def update(self,app,dt):
         self.t+=dt
-        distance=hypot(self.x-app.x,self.y-app.y)
-        self.x,self.y=app.x,app.y
+        indoor=app.interiors.active
+        x,y=(app.interiors.x,app.interiors.y) if indoor else (app.x,app.y)
+        distance=hypot(self.x-x,self.y-y)
+        self.x,self.y=x,y
         if app.fly or app.catview:
             self.body.hide();self.shadow.hide()
             return
@@ -2474,9 +2525,9 @@ class Kitty:
         airborne=app.alt>0 and app.v!=0
         self.stride+=min(distance,1.0)*(6.8 if running else 9.2)
         phase=self.stride
-        base=foot_level(self.x,self.y)
-        surface=max(base,perch_top(self.x,self.y))
-        roof=roof_at(self.x,self.y)
+        base=0 if indoor else foot_level(self.x,self.y)
+        surface=app.interiors.top(self.x,self.y) if indoor else max(base,perch_top(self.x,self.y))
+        roof=-float('inf') if indoor else roof_at(self.x,self.y)
         if roof<=base+app.alt+.15:surface=max(surface,roof)
         if app.ride:surface=base+app.alt
         self.shadow.setPos(self.x,-self.y,surface+.006)
@@ -2484,6 +2535,13 @@ class Kitty:
         self.shadow.setAlphaScale(.34/(1+max(0,base+app.alt-surface)))
         self.body.setPos(self.x,-self.y,base+app.alt)
         self.body.setH(-math.degrees(app.facing))
+        climbing=bool(getattr(app,'tree',None) and app.moving)
+        self.body.setP(65 if climbing else 0)
+        if climbing:
+            self.stride+=dt*17;phase=self.stride
+            self.body.setZ(base+app.alt+.29)
+            self.body.setX(self.x+.41*sin(app.facing))
+            self.body.setY(-self.y+.41*cos(app.facing))
         bounce=.008*sin(self.t*3) if not app.moving else .022*abs(sin(phase))
         seated=app.pose in ('sit','groom')
         low=app.sneaking
@@ -2504,6 +2562,8 @@ class Kitty:
         self.head.setP(clamp(app.v*2,-12,12) if airborne else 2*sin(self.t*2))
         if seated:self.head.setZ(.57+bounce)
         if low:self.head.setZ(.285+bounce)
+        if hasattr(self,'collar'):
+            self.collar.setPos(self.head.getX(),self.head.getY()-.005,self.head.getZ()-.19)
         if wash:self.head.setP(-28+22*stroke)
         if app.call_time>.38:self.head.setP(14*sin((.8-app.call_time)*7.5))
         blink=.16 if wash else min(1,.07+abs((self.t%4.25)-2.1)*12)
@@ -2898,6 +2958,33 @@ class AreaMusic:
             self.playing[j][1]=gain
             sound.setVolume(self.levels[self.level]*sin(gain*pi/2))
 
+from interaction_prompt import InteractionPrompt
+from interior_manager import InteriorManager
+from interior_registry import register_interiors
+
+
+def build_interior(definition):
+    global mesh
+    previous=mesh
+    try:
+        if definition.home:
+            from home_interior import Home
+            return Home(globals()).node
+        mesh=Mesh()
+        w,d=definition.size
+        box(0,0,-.15,w,d,.15,'b99a75')
+        for x in (-w/2,w/2):box(x,0,0,.15,d,3,'d7c8ad')
+        box(0,-d/2,0,w,.15,3,'d7c8ad')
+        for x in (-(w+1.6)/4,(w+1.6)/4):box(x,d/2,0,(w-1.6)/2,.15,3,'d7c8ad')
+        box(0,d/2,0,1.6,.15,.55,'d7c8ad')
+        box(0,d/2,2.1,1.6,.15,.9,'d7c8ad')
+        box(0,d/2-.08,.55,1.8,.35,.10,'76513d')
+        box(*definition.exit,.006,1.4,.65,.025,'72a88a')
+        for x,y,w,d,h,c in definition.fixtures:box(x,y,0,w,d,h,c)
+        return mesh.finish()
+    finally:mesh=previous
+
+
 class Walk(ShowBase):
     def poll_pad(self,task):
         p=self.pad
@@ -2906,6 +2993,10 @@ class Walk(ShowBase):
         if old!=p.slot:
             self.help.setText(self.pad_help if p.slot is not None else self.key_help)
             if self.playing:self.notice('Xbox connected' if p.slot is not None else 'Xbox disconnected')
+        if p.pressed or any(p.move) or any(p.look) or p.run or p.crouch:
+            self.interaction_prompt.activity("controller")
+        elif p.slot is None:
+            self.interaction_prompt.activity("keyboard")
         self.pad_actions()
         return task.cont
 
@@ -2914,11 +3005,20 @@ class Walk(ShowBase):
         hit=p.pressed
         if self.taskMgr.hasTaskNamed('title-intro'):
             intro=getattr(self,'title_intro',None)
-            if intro and hit & (p.A|p.MENU):
-                if intro.menu:intro.start()
-                else:intro.show_menu()
+            if intro and intro.menu:
+                if hit & (p.UP|p.DOWN):intro.move()
+                elif hit & p.B:intro.back()
+                elif hit & (p.A|p.MENU):intro.choose(intro.selection)
+            elif intro and hit & (p.A|p.MENU):intro.show_menu()
             return
         if not self.playing or not hit:return
+        if self.crossing:
+            if hit & p.X and hasattr(self.crossing,'next_line'):self.crossing.next_line()
+            elif hit & p.A:self.jump()
+            return
+        if self.interiors.opening:
+            if hit & p.A:self.jump()
+            return
         if self.atlas is not None:
             if hit & (p.B|p.VIEW):self.city_map()
             elif hit & (p.X|p.A):self.change_map_scale()
@@ -2971,7 +3071,13 @@ class Walk(ShowBase):
     def slot(self):
         return self.save_dir/('story.json' if self.story else 'roam.json')
 
-    def load_slot(self):
+    def load_slot(self,new=False):
+        if self.mission:self.mission.hide()
+        self.hp=100.;self.heal_delay=0.;self.lookout=False
+        self.saved_room=None
+        self.seen_outside=False
+        self.welcome=0
+        self.fresh_home=False
         self.reset()
         self.stage=0
         self.visited=set()
@@ -2983,9 +3089,23 @@ class Walk(ShowBase):
         self.gate_time=0
         self.can_save=True
         self.__dict__.pop('origin',None)
+        if new:return
         try:
             data=json.loads(self.slot().read_text(encoding='utf8'))
+            self.seen_outside=data.get('seen_outside') is True
+            self.lookout=data.get('lookout') is True
+            hp=data.get('hp',100)
+            if type(hp) in (int,float) and 0<hp<=100:self.hp=hp
             stage=data['stage']
+            progress=data.get('welcome',0)
+            if type(progress)==int and 0<=progress<=5:self.welcome=progress
+            # Old objectives were movement checks. Keep completed missions intact.
+            if data.get('trail')!=1 and self.welcome in (1,2,3,4):
+                self.welcome=2 if self.welcome==4 else 1
+                self.lookout=False
+            room=data.get('home')
+            if isinstance(room,list) and len(room)==2 and all(type(v) in (float,int) and math.isfinite(v) for v in room):
+                self.saved_room=room
             if data['version']==1:
                 # Preserve all accessible ground from the five original territories.
                 if type(stage)!=int or not 0<=stage<5:raise ValueError
@@ -3005,15 +3125,17 @@ class Walk(ShowBase):
                 self.x,self.y=x,y
                 self.safe_pos=(x,y)
             else:self.notice('Resumed at home')
-        except FileNotFoundError:pass
+        except FileNotFoundError:self.fresh_home=True
         except (OSError,ValueError,KeyError,TypeError,OverflowError):
             self.can_save=False
             self.notice('Save unreadable - read only')
 
     def save_slot(self):
         if not self.can_save:return
-        data=dict(version=2,minutes=self.minutes,stage=self.stage,position=self.safe_pos,
+        data=dict(version=2,trail=1,hp=self.hp,lookout=self.lookout,welcome=self.welcome,seen_outside=self.seen_outside,minutes=self.minutes,stage=self.stage,position=self.safe_pos,
                   visited=sorted(self.visited),tiles=sorted(self.explored))
+        if self.interiors.active and self.interiors.active.home:
+            data['home']=[self.interiors.x,self.interiors.y]
         try:
             self.save_dir.mkdir(parents=True,exist_ok=True)
             target=self.slot()
@@ -3061,6 +3183,8 @@ class Walk(ShowBase):
         return True
 
     def dev_gate(self,key):
+        if self.crossing:return
+        if self.interiors.active:return
         if self.atlas is not None or not self.playing or self.directory or self.gameover or self.taskMgr.hasTaskNamed('title-intro'):return
         if key=='f6':
             self.save_slot()
@@ -3078,6 +3202,7 @@ class Walk(ShowBase):
             self.reset_timer=0
             self.stage=0
             self.minutes=START_TIME
+            self.welcome=0;self.seen_outside=False;self.lookout=False;self.hp=100.
             self.visited.clear()
             self.explored.clear()
             self.reset()
@@ -3108,10 +3233,17 @@ class Walk(ShowBase):
 
     def __init__(self):
         super().__init__()
+        self.crossing=None
+        self.mission=None;self.welcome=0
         global scene_root
         scene_root=self.render
         self.disableMouse()
         self.meter=SprintMeter(self.a2dBottomLeft)
+        self.vitals=SprintMeter(self.meter.root)
+        self.vitals.root.setPos(0,0,.126)
+        self.vitals.label.setText('HEALTH')
+        self.hp=100.;self.heal_delay=0.;self.lookout=False
+        self.tree=None;self.branch=None
         self.visible=set();self.showfps=False
         self.danger=False;self.gameover=False;self.lives=9;self.immunity=0;self.status=''
         self.traffic=Traffic();self.accept("t",self.switch_traffic)
@@ -3128,6 +3260,7 @@ class Walk(ShowBase):
         self.wildlife=Wildlife();self.accept("f4",self.wildlife.toggle)
         self.hud=OnscreenText(parent=self.a2dTopLeft,pos=(.05,-.09),scale=.051,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87),mayChange=True)
         self.help=OnscreenText(parent=self.a2dBottomLeft,text=' WASD move   Shift run    Space jump/hold to climb  Mouse orbit    Tab cursor    T traffic   H hazard   Ctrl sneak   E interact   C sit   G groom   Q meow   B directory   F fly   E/Q height   R reset   Esc exit ',pos=(.04,.055),scale=.026,align=TextNode.ALeft,fg=(1,1,1,1),bg=(.04,.12,.18,.87))
+        self.interaction_prompt=InteractionPrompt()
         self.pad=XboxPad()
         self.key_help=self.help.getText()
         self.pad_help=(' Xbox   LS move   RS look   RT run   A jump/climb   Y view   View map   Menu destinations'
@@ -3139,11 +3272,15 @@ class Walk(ShowBase):
         self.buttons['space']=KeyboardButton.space()
         self.buttons['control']=KeyboardButton.control()
         self.action_keys=set()
-        self.interactions=[self.parked_actions]
+        self.interiors=InteriorManager(self,build_interior)
+        t,r=porches[home_lot]
+        x,y=homes[home_lot][:2]
+        register_interiors(self.interiors,(x+(r+1.45)*cos(t),y+(r+1.45)*sin(t)))
+        self.interactions=[self.parked_actions,self.interiors.actions]
         self.calls=[]
         self.call_index=0
         from panda3d.core import Filename
-        for clip in ('neutral_1','curious_1','happy_1'):
+        for clip in ('neutral_1','corner_0','curious_2','corner_1','happy_1','corner_2','neutral_2','corner_3','curious_1','happy_2'):
             path=Path(__file__).resolve().parent/'assets'/'audio'/'animals'/'yk'/(clip+'.wav')
             if path.is_file():
                 sound=self.loader.loadSfx(Filename.fromOsSpecific(str(path)).getFullpath())
@@ -3200,6 +3337,7 @@ class Walk(ShowBase):
             if (a,b,n) in anchors:
                 X,Y,_=anchors[a,b,n]
                 self.discovery_sites.append((stop_id(p),X,Y))
+        self.resume_time=0.
         self.playing=check
         self.score=AreaMusic(self)
         self.banner=DistrictBanner(self)
@@ -3230,36 +3368,46 @@ class Walk(ShowBase):
             label.hide()
             self.signs.append((X,Y,label))
         self.nearest=OnscreenText(parent=self.a2dBottomCenter,pos=(0,.16),scale=.046,fg=(1,.89,.64,1),bg=(.04,.12,.18,.9),mayChange=True)
+        self.prompt_label=OnscreenText(parent=self.a2dBottomCenter,pos=(0,.24),scale=.055,fg=(1,.95,.78,1),bg=(.04,.12,.18,.95),mayChange=True)
+        self.prompt_label.hide()
+        self.accept("f9",self.preview_home)
         self.taskMgr.add(self.tick,'walk')
     def traffic_mode(self):
+        if self.crossing:return
+        if self.interiors.active:return
         if self.atlas is not None:return
         if self.directory:return
         if self.gameover:
-            self.lives=9;self.gameover=False;self.reset()
+            self.lives=9;self.hp=100.;self.gameover=False;self.reset()
         else:self.danger=not self.danger
         if self.danger and not self.traffic.enabled:self.traffic.toggle()
         self.immunity=3.
         self.status=''
     def switch_traffic(self):
+        if self.interiors.active:return
         if self.atlas is not None:return
         if self.gameover:return
         self.traffic.toggle()
         if not self.traffic.enabled:self.danger=False
     def check_traffic(self,dt):
         self.immunity=max(0,self.immunity-dt)
-        if not self.danger or self.fly or self.immunity>0 or self.gameover:return
+        if not self.danger or self.fly or self.tree or self.immunity>0 or self.gameover:return
         for car in (self.traffic.cars+self.speedway.cars if self.speedway.active else self.traffic.cars):
             if car is self.ride or car.speed<.35:continue
             if self.alt>.65 and foot_level(self.x,self.y)+self.alt>=car_deck(car,self.x,self.y,.56)-.08:continue
             if not touches_car(self.x,self.y,car.x,car.y,car.t):continue
             self.cover=None;self.clear_pose()
-            self.lives-=1
+            self.hp=max(0,self.hp-40);self.heal_delay=8.
+            lost=self.hp<=0
+            if lost:
+                self.lives-=1
+                if self.lives:self.hp=100.
             self.immunity=4.
             if self.lives==0:
                 self.gameover=True
                 self.status='All nine lives used. Press H to start again.'
                 return
-            self.status='Hit by traffic!  -1 life'
+            self.status='Hit by traffic!  -1 life' if lost else 'Hit by traffic!  -40 HP'
             self.alt=self.v=0;self.grounded=True;self.ride=None;self.drift=(0.,0.)
             # Find a nearby clear verge, away from crossing lanes and buildings.
             for r in range(5,35):
@@ -3276,6 +3424,8 @@ class Walk(ShowBase):
         self.showfps=not self.showfps
         self.setFrameRateMeter(self.showfps)
     def light(self):
+        if self.crossing:return
+        if self.interiors.active:return
         if not self.playing or self.atlas is not None or self.directory or self.gameover:return
         # Development shortcut: dusk, night, morning.
         self.minutes=next((m for m in (480,1110,1320) if m>self.minutes),480)
@@ -3321,6 +3471,8 @@ class Walk(ShowBase):
         self.draw_atlas(not self.atlas_local)
 
     def city_map(self):
+        if self.crossing:return
+        if self.interiors.active:return
         if self.atlas is not None:
             self.atlas.removeNode()
             for node in self.atlas_hidden:node.show()
@@ -3432,7 +3584,7 @@ class Walk(ShowBase):
             label.setBin('fixed',207)
             return True
 
-        landmarks=[(25,-14,'Home'),(-65,206,'Water tower'),(242,762,'Courthouse'),
+        landmarks=[(-16,-16,'Home'),(-65,206,'Water tower'),(242,762,'Courthouse'),
                    (-990,-34,'Raceway'),(24,529,'Anytime Fitness'),(-30,160,'Water Works'),
                    (272,834,'Marion County Bank'),(238,843,'Grand Theater'),
                    (253,902,'Library'),(-1002,1619,'Hospital'),(-2003,1320,'Marion County Park'),
@@ -3469,6 +3621,12 @@ class Walk(ShowBase):
                                .033,color,vertical) for off in (.044,-.044)):
                     limit-=1
                     break
+        if self.mission and self.mission.available():
+            target=self.mission.target()
+            if target:
+                mx,_,mz=point(*target)
+                pin=OnscreenText(parent=root,text='*',scale=.089,fg=(1,.53,.11,1),shadow=(0,0,0,1),pos=(mx,mz-.038))
+                pin.setBin('fixed',212)
         text_at(-1.46,.866,'KNOXVILLE    /    IOWA',.062,pale)
         text_at(-.03,.87,'NORTH  ^',.036,dim)
         text_at(.46,.873,'CHAPTERS' if self.story else 'FREE ROAM',.054,gold)
@@ -3490,10 +3648,18 @@ class Walk(ShowBase):
         text_at(.46,-.89,'B  /  View    Close map' if self.pad.slot is not None else 'M  /  Esc    Close map',.043,gold)
 
     def close_or_exit(self):
+        if self.crossing:return self.jump()
+        if self.interiors.opening:return self.jump()
+        if self.interiors.active:
+            if next(self.interiors.actions(),None):self.exit_window()
+            else:self.interiors.leave()
+            return
         if self.atlas is not None:return self.city_map()
         if self.directory:self.directory_toggle()
         else:self.userExit()
     def directory_toggle(self):
+        if self.crossing:return
+        if self.interiors.active:return
         if self.atlas is not None:return
         self.directory=not self.directory
         if self.directory:
@@ -3514,6 +3680,8 @@ class Walk(ShowBase):
     def go(self):
         if self.directory:self.travel(self.selection)
     def travel(self,index):
+        if self.crossing:return
+        if self.interiors.active:return
         if self.atlas is not None:return
         if not self.allowed(*self.stops[index][:2]):
             self.directory=False
@@ -3583,6 +3751,7 @@ class Walk(ShowBase):
             self.pin.show();self.pin.setPos((-65-x)*.00059,(y-206)*.00059-.012)
         else:self.pin.hide()
     def cat_cam(self):
+        if self.crossing:return
         if self.atlas is not None or self.cover:return
         if self.fly:return
         self.catview=not self.catview
@@ -3612,9 +3781,33 @@ class Walk(ShowBase):
     def rest_here(self):
         self.pose='sit'
 
+    def exit_window(self):
+        if not self.crossing and self.interiors.active:
+            from first_steps import Crossing
+            self.crossing=Crossing(self,globals())
+
+    def preview_home(self):
+        if self.crossing:return
+        if not self.playing or self.interiors.active or self.directory or self.atlas is not None or self.gameover:return
+        self.interiors.enter(self.interiors.registry["yk_home"],opening=True)
+
+    def update_interaction_prompt(self,dt):
+        choice=None if self.directory or self.atlas is not None or self.gameover else self.nearby_action()
+        text,alpha=self.interaction_prompt.update(choice,dt)
+        self.prompt_label.setText(text)
+        self.prompt_label.setColorScale(1,1,1,alpha)
+        if alpha>0 and not (self.directory or self.atlas is not None or self.gameover):self.prompt_label.show()
+        else:self.prompt_label.hide()
+
     def nearby_action(self):
+        if self.interiors.active:return next(self.interiors.actions(),None)
         if self.cover:return (0,'Come out',self.leave_cover)
         if self.fly or self.gameover:return None
+        if self.mission:
+            option=self.mission.action()
+            if option:return option
+        tree=self.tree_action()
+        if tree:return tree
         return min((item for provider in self.interactions for item in provider()),
                    key=lambda item:item[0],default=None)
 
@@ -3636,12 +3829,19 @@ class Walk(ShowBase):
         self.cover=None
 
     def cat_action(self,action):
+        if self.crossing:return
         if not self.playing or self.gameover or self.fly or self.directory or self.atlas is not None:return
         if action=='meow':
             if self.call_time>0:return
             self.call_time=.8
             self.call_origin=self.x,self.y
             if self.calls:
+                if self.call_index:self.calls[(self.call_index-1)%len(self.calls)].stop()
+                if self.call_index%len(self.calls)==0:
+                    import random as rng
+                    last=self.calls[-1]
+                    rng.shuffle(self.calls)
+                    if self.calls[0] is last:self.calls.reverse()
                 self.calls[self.call_index%len(self.calls)].play()
                 self.call_index+=1
             return
@@ -3656,7 +3856,46 @@ class Walk(ShowBase):
             self.pose='groom'
             self.groom_time=3.2
 
+    def drop_tree(self):
+        self.tree=None
+        if self.branch is not None:
+            self.branch.removeNode();self.branch=None
+
+    def tree_action(self):
+        if self.tree:return (0,'Jump off branch',self.jump)
+        if not self.grounded or self.ride or self.alt>.15:return
+        best=None
+        for key in cells(self.x,self.y,1.65):
+            for x,y in trees_by.get(key,()):
+                d=hypot(self.x-x,self.y-y)
+                if .5<d<1.65 and (not best or d<best[0]):
+                    a=x+.84*(self.x-x)/d;b=y+.84*(self.y-y)/d
+                    if all(self.allowed(u,v) and not blocked(u,v) and not on_fence(u,v)
+                           for u,v in [(a,b),((a+self.x)/2,(b+self.y)/2)]):
+                        best=d,x,y,a,b
+        if best:
+            d,x,y,a,b=best
+            return d,'Climb tree',lambda:self.climb_tree(x,y,a,b)
+
+    def climb_tree(self,x,y,a,b):
+        global mesh
+        h=next(h for u,v,h,_ in tree_shapes(cell(x,y)) if (u,v)==(x,y))
+        top=land(x,y)+max(1.27,.37*h-.95)
+        self.clear_pose();self.drift=(0.,0.)
+        self.tree=(x,y,a,b,self.x,self.y,top-foot_level(a,b))
+        self.grounded=False;self.v=0
+        previous=mesh
+        try:
+            mesh=Mesh()
+            box(x+(a-x)*.7,y+(b-y)*.7,top-.18,1.31,.32,.18,'765135',math.atan2(b-y,a-x))
+            self.branch=mesh.finish()
+        finally:mesh=previous
+
     def reset(self):
+        if self.crossing:return
+        self.drop_tree()
+        self.resume_time=0.
+        if self.interiors.active:self.interiors.leave()
         self.cover=None
         self.clear_pose()
         self.call_time=0.
@@ -3668,7 +3907,25 @@ class Walk(ShowBase):
         self.ride=None;self.drift=(0.,0.);self.grab_limit=-float('inf')
         self.yaw=pi+.30;self.pitch=-9;self.fly=False;self.note=''
     def jump(self):
+        if self.crossing:
+            self.crossing.finish()
+            return
+        if self.resume_time:
+            self.finish_resume()
+            return
+        if self.interiors.active:
+            if self.interiors.opening:
+                if self.interiors.opening<4.15:
+                    self.interiors.opening=0;self.clear_pose()
+                return
+            if self.grounded:self.clear_pose();self.v=5.4;self.grounded=False
+            return
         if self.atlas is not None or self.cover:return
+        if self.tree and not self.directory and not self.gameover:
+            x,y,*_=self.tree
+            d=max(.01,hypot(self.x-x,self.y-y))
+            self.drift=((self.x-x)/d*2.6,(self.y-y)/d*2.6)
+            self.drop_tree();self.grounded=True
         if not self.fly and self.grounded and not self.gameover and not self.directory:
             self.clear_pose()
             self.grab_limit=foot_level(self.x,self.y)+self.alt+4.32
@@ -3678,12 +3935,15 @@ class Walk(ShowBase):
             self.v=6.85
             self.grounded=False
     def toggle(self):
+        if self.crossing:return
+        if self.interiors.active:return
         if self.atlas is not None or self.cover:return
         self.clear_pose()
         if self.fly and (blocked(self.x,self.y) or on_fence(self.x,self.y) or
                          any(touches_car(self.x,self.y,c.x,c.y,c.t) for c in self.traffic.cars)):
             self.note='Move to open ground to land';return
         self.ride=None;self.drift=(0.,0.);self.grab_limit=-float('inf')
+        self.drop_tree()
         self.fly=not self.fly;self.alt=32 if self.fly else 0
         self.pitch=-28 if self.fly else 0;self.v=0;self.grounded=not self.fly;self.note=''
     def read_keys(self,watcher):
@@ -3700,13 +3960,59 @@ class Walk(ShowBase):
     def orbit(self,dx,dy):
         self.yaw+=dx*.004
         self.pitch-=dy*.19
+    def begin_resume(self):
+        if self.saved_room is not None:
+            m=self.interiors
+            m.enter(m.registry['yk_home'])
+            if m.active:
+                x,y=self.saved_room
+                if abs(x)<6.8 and abs(y)<4.8 and m.top(x,y,.14)<2.5:
+                    m.x,m.y=x,y
+                    self.alt=m.top(x,y,.14)
+        self.resume_view=self.yaw,self.pitch
+        self.resume_time=3.4
+        self.immunity=max(self.immunity,4.)
+
+    def finish_resume(self):
+        self.resume_time=0.
+        self.yaw,self.pitch=self.resume_view
+        self.centered=False
+
+    def orbit_resume(self,dt):
+        # Feed the normal collision-aware camera a smooth arc ending at player view.
+        self.resume_time=max(0.,self.resume_time-dt)
+        t=self.resume_time/3.4
+        blend=t*t*(3-2*t)
+        yaw,pitch=self.resume_view
+        self.yaw=yaw+1.65*pi*blend
+        self.pitch=pitch-14*blend
+        self.keys.clear()
+        self.advance(0,0)
+        self.score.update(dt)
+        if not self.resume_time:self.finish_resume()
+
     def tick(self,task):
-        # The intro starts the walk task only after restoring the gameplay camera.
-        if not self.playing:
-            self.load_slot()
-            self.playing=True
+        # Only the main menu can start a session.
+        if not self.playing:return task.cont
         elapsed=ClockObject.getGlobalClock().getDt()
         dt=min(.08,elapsed)
+        if self.crossing:
+            if hasattr(self.crossing,'next_line') and not check:
+                self.read_keys(self.mouseWatcherNode)
+                if 'e' in self.keys and 'e' not in self.action_keys:self.crossing.next_line()
+                self.action_keys=self.keys.copy()
+            if self.crossing:self.crossing.step(dt)
+            self.score.update(dt)
+            return task.cont
+        if self.interiors.opening:
+            self.centered=False
+            self.keys.clear()
+            self.interiors.advance(dt)
+            self.score.update(dt)
+            return task.cont
+        if self.resume_time:
+            self.orbit_resume(dt)
+            return task.cont
         if not check:
             m=self.mouseWatcherNode
             self.read_keys(m)
@@ -3714,20 +4020,46 @@ class Walk(ShowBase):
                 cx,cy=self.win.getXSize()//2,self.win.getYSize()//2
                 pointer=self.win.getPointer(0)
                 dx,dy=pointer.getX()-cx,pointer.getY()-cy
-                if self.centered and self.atlas is None and not self.directory:self.orbit(dx,dy)
+                if self.centered and self.atlas is None and not self.directory:
+                    if abs(dx)+abs(dy)>2:self.interaction_prompt.activity("keyboard")
+                    self.orbit(dx,dy)
                 self.centered=self.win.movePointer(0,cx,cy)
             else:
                 self.centered=False
+        if self.keys:self.interaction_prompt.activity("keyboard")
         pressed=self.keys-self.action_keys
         self.action_keys=self.keys.copy()
         for key,action in [('e','interact'),('q','meow'),('c','sit'),('g','groom')]:
             if key in pressed:self.cat_action(action)
+        if self.crossing:return task.cont
         self.held_pad()
         self.advance(dt,elapsed)
+        if self.story and self.seen_outside and self.mission is None:
+            from welcome import Welcome
+            self.mission=Welcome(self,globals())
+        if self.mission:self.mission.update(dt)
+        if self.crossing:return task.cont
+        self.update_interaction_prompt(dt)
         self.score.update(elapsed)
-        self.banner.update(elapsed)
+        if not self.interiors.active:self.banner.update(elapsed)
         return task.cont
+    def draw_hp(self):
+        self.vitals.fill.setSx(max(.0001,self.hp/100))
+        self.vitals.fill.setColor(1,.25 if self.hp<35 else .49,.35,1)
+        resting=self.story and self.welcome==5 and self.pose=='sit' and self.grounded
+        title='HEALTH   + REST' if resting and self.hp<100 and not self.heal_delay else 'HEALTH'
+        if self.vitals.label.getText()!=title:self.vitals.label.setText(title)
+        label=f'{math.ceil(self.hp)} / 100'
+        if self.vitals.value.getText()!=label:self.vitals.value.setText(label)
+
     def advance(self,dt,elapsed=None):
+        if self.atlas is None and not self.directory and not self.gameover:
+            self.heal_delay=max(0,self.heal_delay-dt)
+            resting=self.story and self.welcome==5 and self.pose=='sit' and self.grounded
+            if not self.heal_delay:self.hp=min(100.,self.hp+dt*(3 if resting else 1))
+        if self.interiors.active:
+            self.draw_hp()
+            return self.interiors.advance(dt)
         if self.atlas is not None or self.directory or self.gameover:return
         self.update_day(dt if elapsed is None else elapsed)
         k=self.keys.__contains__
@@ -3760,7 +4092,7 @@ class Walk(ShowBase):
         if not (u or v):u,v=self.pad.move
         heading=self.yaw
         self.call_time=max(0.,self.call_time-dt)
-        if self.cover:u=v=0
+        if self.cover or self.tree:u=v=0
         if u or v or not self.grounded or self.fly or self.ride or k('control'):self.clear_pose()
         if self.pose=='groom':
             self.groom_time=max(0.,self.groom_time-dt)
@@ -3797,7 +4129,13 @@ class Walk(ShowBase):
             # Allow a cat who dropped beside a bumper to leave the clearance zone.
             return (margin>0 and perch_top(self.x,self.y,margin)>feet+.065
                     and perch_top(a,b)<=feet+.065)
-        for j in range(0 if self.cover else steps):
+        if self.tree:
+            tx,ty,a,b,sx,sy,top=self.tree
+            self.alt=min(top,self.alt+dt*2.25)
+            f=min(1,self.alt/.65)
+            self.x=sx+(a-sx)*f;self.y=sy+(b-sy)*f
+            self.facing=math.atan2(tx-a,b-ty) if self.alt<top else self.yaw
+        for j in range(0 if self.cover or self.tree else steps):
             if not self.fly and not self.grounded:
                 feet+=self.v*delta-6.5*delta**2
                 self.v-=13*delta
@@ -3823,6 +4161,11 @@ class Walk(ShowBase):
                 if floor<top<=feet+.24:
                     floor=top;rider=c
             if self.v<=0 and feet<=floor+(.21 if self.grounded else 0):
+                if self.v < -13 and self.hp>1:
+                    damage=min(self.hp-1,round((-self.v-13)*5))
+                    if damage>0:
+                        self.hp-=damage;self.heal_delay=8.
+                        self.notice(f'Hard landing  -{damage:.0f} HP')
                 feet=floor;self.v=0;self.grounded=True
                 self.ride=rider;self.drift=(0.,0.);self.grab_limit=-float('inf')
             else:
@@ -3832,6 +4175,9 @@ class Walk(ShowBase):
         x,y=self.x,self.y
         self.moving=hypot(x-oldx,y-oldy)>1e-7
         if self.moving and not self.fly:self.facing=math.atan2(x-oldx,oldy-y)
+        if self.tree:
+            self.moving=self.alt<self.tree[-1]
+            if self.moving:self.facing=math.atan2(tx-a,b-ty)
         self.sprinting=self.moving and boost>0
         if not self.fly:self.stamina.update(dt,boost if self.sprinting else 0,self.moving)
         self.meter.draw(self.stamina,self.sprinting,self.fly)
@@ -3839,7 +4185,7 @@ class Walk(ShowBase):
         stream(x,y)
         self.bankclock.update(x,y,self.minutes)
         self.speedway.update(x,y,dt)
-        self.check_traffic(dt);x,y=self.x,self.y
+        self.check_traffic(dt);self.draw_hp();x,y=self.x,self.y
         health=''
         if self.danger:
             health='  TRAFFIC   |   '+str(self.lives)+' / 9 lives  '
@@ -3919,8 +4265,7 @@ class Walk(ShowBase):
         self.nearest.show()
         choice=self.nearby_action()
         if choice:
-            key='X' if self.pad.slot is not None else 'E'
-            self.nearest.setText('  '+('Hidden   ' if self.cover else '')+key+'   '+choice[1]+'  ')
+            self.nearest.setText('')
         elif self.pose or self.sneaking or self.call_time:
             self.nearest.setText('  '+('Meow!' if self.call_time else 'Sneaking' if self.sneaking else 'Grooming' if self.pose=='groom' else 'Sitting')+'  ')
         elif close:
@@ -4131,7 +4476,7 @@ if __name__=='__main__':
         app.traffic.toggle();app.reset()
         print('Parked car jump tests passed')
         app.traffic.toggle()
-        _,bin_x,bin_y,_,_=next(row for rows in details.values() for row in rows if row[0]=='bin' and row[-1]==corner)
+        _,bin_x,bin_y,_,_=next(row for rows in details.values() for row in rows if row[0]=='bin' and row[-1]==east_lot)
         _,car_x,car_y,_,_=min((row for rows in details.values() for row in rows if row[0]=='car'),key=lambda row:hypot(row[1]-bin_x,row[2]-bin_y))
         hz=60
         app.x=bin_x+1.7;app.y=bin_y;app.yaw=-pi/2
@@ -4141,7 +4486,7 @@ if __name__=='__main__':
         app.jump();app.keys={'w'};run_for(.97);app.keys.clear();run_for(.4)
         assert app.grounded and app.alt>1.25,(app.x,app.y,app.alt)
         app.yaw=-1.18;app.pitch=-14;app.advance(0);shot('driveway')
-        print('Home bin to roof passed')
+        print('East driveway bin to roof passed')
         app.yaw=-pi/2;app.keys={'w','space'};app.jump()
         run_for(1.6);app.keys.clear();run_for(.65)
         assert app.grounded and app.alt>3.3,(app.x,app.y,app.alt,app.v)
@@ -4237,13 +4582,13 @@ if __name__=='__main__':
         for _ in range(10):app.advance(.08)
         assert 4.7<app.y<5 and not hits_prop(app.x,app.y)
         app.keys.clear()
-        assert corner in porches
+        assert home_lot in porches
         x,y,t=next((x,y,t) for rows in yards.values() for kind,x,y,t,_ in rows
                    if kind=='bed' and 26<x<29 and -11<y<-8)
         app.x=x+1.2*cos(t);app.y=y+1.2*sin(t);app.yaw=t-pi/2;app.keys={'w'}
         for _ in range(8):app.advance(.05)
         assert (app.x-x)*cos(t)+(app.y-y)*sin(t)<-.2
-        t,r=porches[corner];x,y=homes[corner][:2]
+        t,r=porches[home_lot];x,y=homes[home_lot][:2]
         app.x=x+(r+3)*cos(t);app.y=y+(r+3)*sin(t);app.yaw=t-pi/2
         for _ in range(12):app.advance(.05)
         assert abs(floor_height(app.x,app.y)-land(x,y)-.30)<.001
@@ -4317,10 +4662,10 @@ if __name__=='__main__':
         app.check_traffic(.05);assert app.lives==9
         app.traffic_mode();app.immunity=0;car.speed=0
         app.check_traffic(.05);assert app.lives==9
-        car.speed=5;app.check_traffic(.05);assert app.lives==8
+        car.speed=5;app.hp=100;app.check_traffic(.05);assert app.lives==9 and app.hp==60
         assert hypot(car.x-app.x,car.y-app.y)>=5
-        app.x,app.y=car.x,car.y;app.check_traffic(.05);assert app.lives==8
-        app.immunity=0;app.lives=1;app.check_traffic(.05);assert app.gameover
+        app.x,app.y=car.x,car.y;app.check_traffic(.05);assert app.lives==9 and app.hp==60
+        app.immunity=0;app.lives=1;app.hp=20;app.check_traffic(.05);assert app.gameover
         app.traffic_mode();assert app.lives==9 and not app.gameover
         print('Passed')
     else:
