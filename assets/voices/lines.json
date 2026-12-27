@@ -1,0 +1,159 @@
+{
+  "YELLOW KITTY": {
+    "It's my yard. You're sitting on our garbage.": "yk_00.ogg",
+    "With a brass tag? He tapped on the glass. I thought he wanted in.": "yk_01.ogg",
+    "He headed north. I saw him stop at the pole with the green paw.": "yk_02.ogg",
+    "And you're still here? Come on. Let's go find him.": "yk_03.ogg",
+    "He likes me. My human slips him bacon through the fence.": "yk_04.ogg",
+    "I'll check the pole. Can you watch the street in case he comes back?": "yk_05.ogg",
+    "His marks pointed west. I found this caught in a tree.": "yk_06.ogg",
+    "Yeah. Right by the hole for the ring.": "yk_07.ogg",
+    "You tried to eat your brother's name tag?": "yk_08.ogg",
+    "Whiskers... there's something stuck to the back.": "yk_09.ogg",
+    "Whoever paints those paws has to come back to leave the food.": "yk_10.ogg",
+    "Tomorrow, I'll get on the roof of that van. See where it takes me.": "yk_11.ogg",
+    "I thought the yard was closed.": "yk_12.ogg"
+  },
+  "BIG WHISKERS": {
+    "Back through the window, Princess. This yard is closed.": "bwsolo_00.ogg",
+    "Wait. You sleep in that window? Did a gray tom come by last night?": "bwsolo_01.ogg",
+    "That's my brother, Finch. He was supposed to meet me here at dawn.": "bwsolo_02.ogg",
+    "A green paw meant somebody left a bowl out for strays.": "bwsolo_03.ogg",
+    "Last week two cats followed those marks. Neither one came home.": "bwsolo_04.ogg",
+    "The dog up on Roche chased me back here twice. He knows my scent.": "bwsolo_05.ogg",
+    "Look for three scratches on the pole. That's how Finch shows me which way he went.": "bwsolo_06.ogg",
+    "I'll patrol Roche. Find me by the bin if you pick up his trail.": "bwsolo_07.ogg",
+    "Let me see the edge. Is there a little bite out of it?": "bwsolo_08.ogg",
+    "That was me. We were kittens. I thought it was a treat.": "bwsolo_09.ogg",
+    "He could've had a new one. He wore this one for six years.": "bwsolo_10.ogg",
+    "Green paint. Still tacky. That mark on the pole must be fresh.": "bwsolo_11.ogg",
+    "A white van stops at that pole every dawn. I always figured it was the paper.": "bwsolo_12.ogg",
+    "Tomorrow. For now, sit a spell. I'll take the first watch.": "bwsolo_13.ogg",
+    "I'm making one exception.": "bwsolo_14.ogg",
+    "When that van comes back, we follow it. Together.": "bwsolo_15.ogg",
+    "Finch always taps twice. Once to wake you, once to be annoying.": "extra_00.ogg",
+    "North on Roche. Check the pole down low, about nose height.": "extra_01.ogg",
+    "If that dog asks, you never saw me.": "extra_02.ogg",
+    "I keep thinking I hear his tag. Turns out your mailbox rattles.": "extra_03.ogg",
+    "West, huh? Finch used to climb that tree to watch the trucks.": "extra_04.ogg",
+    "He'd sit up there all morning. Said the birds were better than TV.": "extra_05.ogg",
+    "Try the east side of the trunk. The fence is a lousy place to land.": "extra_06.ogg",
+    "That flash in the branches... was it brass?": "extra_07.ogg",
+    "Finch and I used to race the paperboy. We let him win on Sundays.": "extra_08.ogg",
+    "Keep an eye out for a white van. Especially around dawn.": "extra_09.ogg",
+    "I washed that tag twice. Still smells like paint.": "extra_10.ogg",
+    "You've got a good window there, Princess. You see things I miss.": "extra_11.ogg",
+    "I told the birds this was your yard too. They took it pretty hard.": "extra_12.ogg",
+    "The first green paw I ever saw was beside a bowl of warm milk.": "extra_13.ogg",
+    "Go sit a while. If the van comes back, I'll wake you.": "extra_14.ogg"
+  },
+  "NARRATOR": {
+    "Your human left for work. You got the whole bed back.": "narr_00.ogg",
+    "A breeze ruffles your whiskers. Someone left a window open.": "narr_01.ogg",
+    "A bird chirps outside. You could take a peek. What could possibly go wrong?": "narr_02.ogg",
+    "In the living room, face the teal front door. The open window is on your left, between the orange curtains.": "narr_03.ogg",
+    "Every street looks different from down here.": "narr_04.ogg",
+    "See that blue tower? It stands south of home.": "narr_05.ogg",
+    "Someone was waiting for her.": "narr_06.ogg"
+  },
+  "OFFICER FETCH": {
+    "Yellow Kitty! Paws where I can see 'em!": "Fetch_00.ogg",
+    "That tree is surrounded. By me.": "Fetch_01.ogg",
+    "I know you can hear me. Your ears just moved.": "Fetch_02.ogg"
+  },
+  "ANIMAL CONTROL": {
+    "Animal Control. I'm on my way.": "Control_00.ogg",
+    "Lost sight of her. I'll check the yards.": "Control_01.ogg",
+    "We're clear. Heading back on patrol.": "Control_02.ogg"
+  },
+  "PABLO ESCOPAW": {
+    "Please, call me Pablo.": "Pablo_00.ogg",
+    "Everybody in this town wants to know what's in the van.": "Pablo_01.ogg",
+    "You should be asking who has the keys.": "Pablo_02.ogg"
+  },
+  "THE TRASHFATHER": {
+    "You tipped over my trash can.": "Trashfather_00.ogg",
+    "That was my dining room.": "Trashfather_01.ogg",
+    "Now, let's talk about how you're going to make this up to me.": "Trashfather_02.ogg"
+  },
+  "Jo": {
+    "Heading home. Walk with me a while?": "Joalt_00.ogg",
+    "I'm visiting a friend. They have a cat, too.": "Joalt_01.ogg",
+    "I'm running an errand. Coming along?": "Joalt_02.ogg",
+    "You again! How far are you following me?": "Joalt_03.ogg",
+    "Watch those paws near the curb.": "Joalt_04.ogg",
+    "I saw that white van before breakfast again.": "Joalt_05.ogg"
+  },
+  "Wes": {
+    "Heading home. Walk with me a while?": "Wesalt_00.ogg",
+    "I'm visiting a friend. They have a cat, too.": "Wesalt_01.ogg",
+    "I'm running an errand. Coming along?": "Wesalt_02.ogg",
+    "You again! How far are you following me?": "Wesalt_03.ogg",
+    "Watch those paws near the curb.": "Wesalt_04.ogg",
+    "I saw that white van before breakfast again.": "Wesalt_05.ogg"
+  },
+  "Nell": {
+    "Heading home. Walk with me a while?": "Nell_00.ogg",
+    "I'm visiting a friend. They have a cat, too.": "Nell_01.ogg",
+    "I'm running an errand. Coming along?": "Nell_02.ogg",
+    "You again! How far are you following me?": "Nell_03.ogg",
+    "Watch those paws near the curb.": "Nell_04.ogg",
+    "I saw that white van before breakfast again.": "Nell_05.ogg"
+  },
+  "Cal": {
+    "Heading home. Walk with me a while?": "Cal_00.ogg",
+    "I'm visiting a friend. They have a cat, too.": "Cal_01.ogg",
+    "I'm running an errand. Coming along?": "Cal_02.ogg",
+    "You again! How far are you following me?": "Cal_03.ogg",
+    "Watch those paws near the curb.": "Cal_04.ogg",
+    "I saw that white van before breakfast again.": "Cal_05.ogg"
+  },
+  "June": {
+    "Heading home. Walk with me a while?": "June_00.ogg",
+    "I'm visiting a friend. They have a cat, too.": "June_01.ogg",
+    "I'm running an errand. Coming along?": "June_02.ogg",
+    "You again! How far are you following me?": "June_03.ogg",
+    "Watch those paws near the curb.": "June_04.ogg",
+    "I saw that white van before breakfast again.": "June_05.ogg"
+  },
+  "Ray": {
+    "Heading home. Walk with me a while?": "Ray_00.ogg",
+    "I'm visiting a friend. They have a cat, too.": "Ray_01.ogg",
+    "I'm running an errand. Coming along?": "Ray_02.ogg",
+    "You again! How far are you following me?": "Ray_03.ogg",
+    "Watch those paws near the curb.": "Ray_04.ogg",
+    "I saw that white van before breakfast again.": "Ray_05.ogg"
+  },
+  "Bea": {
+    "Heading home. Walk with me a while?": "Bea_00.ogg",
+    "I'm visiting a friend. They have a cat, too.": "Bea_01.ogg",
+    "I'm running an errand. Coming along?": "Bea_02.ogg",
+    "You again! How far are you following me?": "Bea_03.ogg",
+    "Watch those paws near the curb.": "Bea_04.ogg",
+    "I saw that white van before breakfast again.": "Bea_05.ogg"
+  },
+  "Eli": {
+    "Heading home. Walk with me a while?": "Elialt_00.ogg",
+    "I'm visiting a friend. They have a cat, too.": "Elialt_01.ogg",
+    "I'm running an errand. Coming along?": "Elialt_02.ogg",
+    "You again! How far are you following me?": "Elialt_03.ogg",
+    "Watch those paws near the curb.": "Elialt_04.ogg",
+    "I saw that white van before breakfast again.": "Elialt_05.ogg"
+  },
+  "Max": {
+    "Heading home. Walk with me a while?": "Maxalt_00.ogg",
+    "I'm visiting a friend. They have a cat, too.": "Maxalt_01.ogg",
+    "I'm running an errand. Coming along?": "Maxalt_02.ogg",
+    "You again! How far are you following me?": "Maxalt_03.ogg",
+    "Watch those paws near the curb.": "Maxfinal_00.ogg",
+    "I saw that white van before breakfast again.": "Maxfinal_01.ogg"
+  },
+  "Lou": {
+    "Heading home. Walk with me a while?": "Loualt_00.ogg",
+    "I'm visiting a friend. They have a cat, too.": "Loualt_01.ogg",
+    "I'm running an errand. Coming along?": "Loualt_02.ogg",
+    "You again! How far are you following me?": "Loualt_03.ogg",
+    "Watch those paws near the curb.": "Loualt_04.ogg",
+    "I saw that white van before breakfast again.": "Loualt_05.ogg"
+  }
+}

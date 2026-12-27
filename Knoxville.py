@@ -824,6 +824,14 @@ def building(i):
                     for width,depth,base,H,col in [(1.44,.10,level,1.52,'fff9ea'),(1.21,.14,level+.11,1.29,'456478')]:
                         if axis:part(s*w/2,a,base,depth,width,H,col)
                         else:part(a,s*d/2,base,width,depth,H,col)
+    if i==home_lot:
+        # The raised sash faces Roche. Leave space for the cat below the rail.
+        edge=w/2
+        part(edge+.09,-d/4,1.18,.045,1.22,.93,'3c322c')
+        for side in (-1,1):
+            part(edge+.118,-d/4+.54*side,1.18,.04,.13,.92,'be5537')
+        part(edge+.13,-d/4,2.06,.07,1.36,.075,'fff9ea')
+        part(edge+.18,-d/4,1.10,.35,1.52,.095,'fff9ea')
     # Place doors on the side facing the nearest street.
     f,j,gap=door_side(x,y,t)
     if abs(f)>abs(j):part(math.copysign(w/2,f),0,0,.28,1.4,2.42,'644633')
@@ -1054,12 +1062,6 @@ def turf_detail(kind,x,y,t,n):
         part(0,0,1.06,.54,.31,.27,'344956')
         part(0,0,1.33,.52,.25,.06,'50636b')
         part(.273,0,1.1,.012,.22,.13,'efe6cd')
-        part(.04,.17,1.22,.035,.035,.32,'da4431')
-        part(.10,.17,1.46,.15,.04,.09,'ed4834')
-    elif kind=='bin':
-        part(0,0,.06,.64,.6,.91,'296654' if n%2 else '37526c')
-        part(0,0,.97,.72,.66,.09,'25383e')
-        for s in (-1,1):part(-.24,s*.29,0,.22,.075,.23,'23292c')
     elif kind=='picnic':
         for j in range(-2,3):part(j*.17,0,.76,.16,2,.07,'b77743')
         for s in (-1,1):
@@ -1080,9 +1082,11 @@ def turf_detail(kind,x,y,t,n):
 
 def garden(key):
     global mesh
-    mesh=Mesh()
+    from moving_props import name
+    root=scene_root.attachNewNode('yards')
     for kind,x,y,angle,value in yards[key]:
         yield
+        mesh=Mesh()
         U,V=cos(angle),sin(angle)
         def spot(u,v):
             a=x+u*U-v*V;b=y+u*V+v*U
@@ -1114,7 +1118,11 @@ def garden(key):
                 a,b,h=spot(rng.uniform(.67,1.08),rng.uniform(-1.48,1.48))
                 for k in (-1,1):
                     mesh.face('689845',(a-.04,b,h-.03),(a+.04,b+.04,h-.03),(a+.08*k,b+.04,h+rng.uniform(.09,.23)))
-    return mesh.finish()
+        pivot=root.attachNewNode(name(kind,x,y))
+        pivot.setPos(x,-y,land(x,y))
+        pivot.setH(-math.degrees(angle))
+        mesh.finish().wrtReparentTo(pivot)
+    return root
 
 garden_nodes={}
 # Fit a rigid chassis to four tire contacts on the same triangles as path().
@@ -1680,6 +1688,12 @@ class Driver:
             along=dx*C+dy*S
             if -.05<along<35 and abs(dy*C-dx*S)<width:return max(0,along-space)
             return 100.
+        for px,py in getattr(traffic,'pedestrians',()):
+            if hypot(px-self.x,py-self.y)<32:
+                lead=min(lead,gap(px,py,1.95,4.2))
+                for ahead in range(1,16):
+                    if math.dist(self.route.at(self.d+ahead),(px,py))<1.7:
+                        lead=min(lead,max(0,ahead-3.5));break
         if player:
             lead=min(lead,gap(*player,1.78,3.65))
             if hypot(self.x-player[0],self.y-player[1])<14:
@@ -1700,7 +1714,8 @@ class Driver:
         if dt and self.speed*dt>lead:self.speed=lead/dt
         dest=self.d+dt*self.speed
         pose=self.route.pose(dest)
-        if player and touches_car(*player,*pose):
+        if (player and touches_car(*player,*pose)) or any(
+                touches_car(px,py,*pose) for px,py in getattr(traffic,'pedestrians',())):
             self.speed=0
             self.brakes.show()
             return
@@ -1713,6 +1728,7 @@ class Driver:
 class Traffic:
     def __init__(self):
         self.signals=Signals()
+        self.pedestrians=[]
         self.cars=[];self.locks={};self.enabled=True;self.target=18;self.review=0
         self.rng=random.Random(430 if check else None);self.last=None
         self.colors=['416b97','b43636','f0e7cf','497769','d58b36','a9b7bb','47485c','793e53']
@@ -1799,7 +1815,7 @@ def grounds(key):
         round_shape(x,y,[(z+.045,h*.32),(z+.05,0)],'739755',9)
     for detail in details[key]:
         yield
-        if detail[0]!="car":street_detail(*detail)
+        if detail[0] not in ("car","bin"):street_detail(*detail)
     halos=None
     if any(row[0]=='lamp' for row in details[key]):
         # Soft gradients on paving below the lanterns.
@@ -1816,10 +1832,16 @@ def grounds(key):
                         halos.col.addData4(1,.72,.35,.35*(1-k/4)**2)
                     n=halos.n;halos.tri.addVertices(n,n+1,n+2);halos.tri.addVertices(n,n+2,n+3);halos.n+=4
     root=mesh.finish()
+    from moving_props import place
     for kind,x,y,*args in details[key]:
+        if kind in ('bin','mail'):
+            yield
+            place(globals(),root,kind,x,y,*args)
         if kind=='car':
-            car=car_model(args[1]);car.reparentTo(root)
-            vehicle_pose(car,x,y,args[0])
+            from moving_props import name
+            mount=root.attachNewNode(name('car',x,y))
+            vehicle_pose(mount,x,y,args[0])
+            car=car_model(args[1]);car.reparentTo(mount);car.setName('chassis')
     if halos and halos.n:
         glow=halos.finish();glow.reparentTo(root);glow.setTransparency(TransparencyAttrib.MAlpha)
         glow.setDepthWrite(False);glow.setColorScaleOff(1)
@@ -1856,9 +1878,8 @@ def run_slice(key,is_garden,deadline):
 def cancel_job(job):
     small,key=job
     iterator,_=pending.pop(job)
-    if not small:
-        root=iterator.gi_frame.f_locals.get('root')
-        if root is not None:root.removeNode()
+    root=iterator.gi_frame.f_locals.get('root')
+    if root is not None:root.removeNode()
     iterator.close()
 
 def stream(x,y):
@@ -2672,9 +2693,9 @@ class SprintMeter:
 # Street-aligned outlines in local metres, x east and y south.
 DEV_TERRITORY_KEYS=True
 TERRITORIES=(
-    ('Home Turf',((-98,-101),(7,-102),(7,-50),(100,-50),(100,95),
-                  (-6,95),(-6,9),(-98,9)), 'gate_1'),
-    ('Water Works',((-188,-105),(9,-108),(9,-54),(101,-54),(101,194),
+    ('Home Turf',((-186,-138),(7,-138),(7,-50),(100,-50),(100,95),
+                  (-6,95),(-6,9),(-186,9)), 'gate_1'),
+    ('Water Works',((-188,-142),(7.8,-142),(7.8,-108),(9,-108),(9,-54),(101,-54),(101,194),
                     (97,305),(0,297),(-190,271)), 'gate_2'),
     ('Northside',((-281,-492),(8,-492),(8,-252),(192,-252),(196,90),
                   (104,95),(104,312),(-191,312),(-191,121),(-281,121)), 'gate_3'),
@@ -3016,6 +3037,9 @@ class Walk(ShowBase):
             if hit & p.X and hasattr(self.crossing,'next_line'):self.crossing.next_line()
             elif hit & p.A:self.jump()
             return
+        if hit & p.B and not self.directory and self.atlas is None and (
+            self.street_life.ttl>0 or (self.interiors.active and self.interiors.cards and self.interiors.cards.index is not None)):
+            self.voices.dismiss();return
         if self.interiors.opening:
             if hit & p.A:self.jump()
             return
@@ -3076,6 +3100,7 @@ class Walk(ShowBase):
             self.mission.hide()
             self.mission.patrol.reset()
             self.mission.time=0
+        self.voices.stop()
         self.street_life.reset()
         self.hp=100.;self.heal_delay=0.;self.lookout=False
         self.saved_room=None
@@ -3135,7 +3160,7 @@ class Walk(ShowBase):
             self.notice('Save unreadable - read only')
 
     def save_slot(self):
-        if not self.can_save:return
+        if not self.can_save or getattr(self.crossing,"in_transit",False):return
         data=dict(version=2,trail=1,hp=self.hp,lookout=self.lookout,welcome=self.welcome,seen_outside=self.seen_outside,minutes=self.minutes,stage=self.stage,position=self.safe_pos,
                   visited=sorted(self.visited),tiles=sorted(self.explored))
         if self.interiors.active and self.interiors.active.home:
@@ -3281,7 +3306,17 @@ class Walk(ShowBase):
         x,y=homes[home_lot][:2]
         register_interiors(self.interiors,(x+(r+1.45)*cos(t),y+(r+1.45)*sin(t)))
         from neighborhood import StreetLife
+        from game_voice import Voices
+        self.voices=Voices(self)
+        self.accept('backspace',self.voices.dismiss)
         self.street_life=StreetLife(self,globals())
+        from moving_props import Reactions
+        self.props=Reactions(globals())
+        from wanted import Pursuit
+        self.wanted=Pursuit(self,globals())
+        if DEV_TERRITORY_KEYS:
+            self.accept('f10',self.wanted.demo)
+            self.accept('f11',self.wanted.reset)
         self.interactions=[self.parked_actions,self.interiors.actions,self.street_life.actions]
         self.calls=[]
         self.call_index=0
@@ -3662,7 +3697,7 @@ class Walk(ShowBase):
         if self.crossing:return self.jump()
         if self.interiors.opening:return self.jump()
         if self.interiors.active:
-            if next(self.interiors.actions(),None):self.exit_window()
+            if next(self.interiors.actions(),None):self.interiors.request_exit()
             else:self.interiors.leave()
             return
         if self.atlas is not None:return self.city_map()
@@ -3780,6 +3815,8 @@ class Walk(ShowBase):
             dx,dy=self.x-a,self.y-b
             along=dx*u+dy*v
             across=dy*u-dx*v
+            if kind=='bin' and hypot(dx,dy)<1.55 and self.wanted.bins.get((a,b),0)<=self.wanted.clock:
+                yield hypot(dx,dy),'Rattle bin (+1 paw)',lambda x=a,y=b:self.rattle_bin(x,y)
             if kind=='car' and abs(along)<.88 and d<=abs(across)<=d+1.05:
                 if blocked(self.x,self.y,.18) or on_fence(self.x,self.y):continue
                 if any(not self.allowed(a+dx*i/8,b+dy*i/8) or
@@ -3789,8 +3826,17 @@ class Walk(ShowBase):
             if kind in ('bench','picnic') and hypot(dx,dy)<1.85:
                 yield hypot(dx,dy),'Rest beside '+('bench' if kind=='bench' else 'table'),self.rest_here
 
+    def rattle_bin(self,x,y):
+        self.props.start('land' if (x,y)==(-5.9,-15) and not self.welcome else 'rattle',x,y)
+        self.wanted.rattle(x,y)
+
     def rest_here(self):
         self.pose='sit'
+
+    def travel_passage(self,definition,entering):
+        if self.crossing or self.resume_time or self.gameover:return
+        from homecoming import Travel
+        self.crossing=Travel(self,definition,entering,globals())
 
     def exit_window(self):
         if not self.crossing and self.interiors.active:
@@ -3846,6 +3892,7 @@ class Walk(ShowBase):
             if self.call_time>0:return
             self.call_time=.8
             self.call_origin=self.x,self.y
+            self.wanted.meow()
             if self.calls:
                 if self.call_index:self.calls[(self.call_index-1)%len(self.calls)].stop()
                 if self.call_index%len(self.calls)==0:
@@ -3904,6 +3951,7 @@ class Walk(ShowBase):
 
     def reset(self):
         if self.crossing:return
+        if hasattr(self,"wanted"):self.wanted.reset()
         self.drop_tree()
         self.resume_time=0.
         if self.interiors.active:self.interiors.leave()
@@ -3928,6 +3976,7 @@ class Walk(ShowBase):
             if self.interiors.opening:
                 if self.interiors.opening<4.15:
                     self.interiors.opening=0;self.clear_pose()
+                    if self.interiors.cards:self.interiors.cards.stop()
                 return
             if self.grounded:self.clear_pose();self.v=5.4;self.grounded=False
             return
@@ -4008,6 +4057,7 @@ class Walk(ShowBase):
         elapsed=ClockObject.getGlobalClock().getDt()
         dt=min(.08,elapsed)
         if self.crossing:
+            self.wanted.panel.hide();self.wanted.root.hide()
             if hasattr(self.crossing,'next_line') and not check:
                 self.read_keys(self.mouseWatcherNode)
                 if 'e' in self.keys and 'e' not in self.action_keys:self.crossing.next_line()
@@ -4050,6 +4100,10 @@ class Walk(ShowBase):
             self.mission=Welcome(self,globals())
         self.street_life.update(dt)
         if self.mission:self.mission.update(dt)
+        self.props.update(self,dt)
+        self.wanted.update(dt)
+        if self.wanted.playing():
+            self.traffic.pedestrians.extend((u.x,u.y) for u in self.wanted.units)
         if self.crossing:return task.cont
         self.update_interaction_prompt(dt)
         self.score.update(elapsed)
@@ -4173,6 +4227,7 @@ class Walk(ShowBase):
                 if floor<top<=feet+.24:
                     floor=top;rider=c
             if self.v<=0 and feet<=floor+(.21 if self.grounded else 0):
+                if self.v < -1 and not self.grounded:self.props.landing(self.x,self.y)
                 if self.v < -13 and self.hp>1:
                     damage=min(self.hp-1,round((-self.v-13)*5))
                     if damage>0:

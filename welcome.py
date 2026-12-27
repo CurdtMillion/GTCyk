@@ -8,12 +8,14 @@ from direct.gui.DirectGui import DirectFrame
 
 BIN=(-5.9,-15.)
 POST=(-6.9,-15.65)
-TREE=(-50,-69)
-TARGETS=(POST,(-6.7,-72.75),TREE,TREE,POST,None)
+# Existing utility pole on Roche just north of Baker, then west toward Kent.
+POLE=(-4.8625,-115.6375)
+TREE=(-166,-116)
+TARGETS=(POST,(POLE[0]-1.55,POLE[1]),TREE,TREE,POST,None)
 TASKS=('Meet Big Whiskers','Inspect the green paw on North Roche',
        'Follow the scratches west to the tree','Recover the brass tag','Bring the tag to Big Whiskers','')
-HINTS=('','Check the base of the marked pole.  E / X',
-       'Climb the trunk near the gold glint.  E / X','On the branch, take the tag.  E / X',
+HINTS=('','Cross W Baker on N Roche. Inspect the marked pole.  E / X',
+       'Follow W Baker toward N Kent. Climb the marked tree.  E / X','On the branch, take the tag.  E / X',
        'Find him by the green bin at home.','')
 BW='BIG WHISKERS'
 YK='YELLOW KITTY'
@@ -97,7 +99,7 @@ class Welcome:
         for dz in (-.14,.14):
             lines.moveTo(-.51,0,.49+dz);lines.drawTo(-.72,0,.49)
         self.clue=a.render.attachNewNode(lines.create())
-        self.clue.setPos(-5.15,72.75,g['land'](-5.15,-72.75))
+        self.clue.setPos(POLE[0],-POLE[1],g['land'](*POLE))
         tag=LineSegs();tag.setThickness(5);tag.setColor(*GOLD)
         for i in range(17):
             t=i*pi/8
@@ -108,7 +110,7 @@ class Welcome:
         tag.moveTo(0,-.06,0);tag.drawTo(0,.06,0)
         self.tag=a.render.attachNewNode(tag.create());self.tag.setColorScaleOff(1)
         h=next(h for x,y,h,_ in g['tree_shapes'](g['cell'](*TREE)) if (x,y)==TREE)
-        self.tag.setPos(-49.69,69,g['land'](*TREE)+.37*h-.45)
+        self.tag.setPos(TREE[0]+.31,-TREE[1],g['land'](*TREE)+.37*h-.45)
         self.hide()
     def watch_window(self,dt):
         self.pose(dt,*BIN,1.)
@@ -140,7 +142,7 @@ class Welcome:
         if d<2.15 and a.welcome in (0,4) and self.patrol.y==POST[1]:
             return d,'Talk to Big Whiskers',self.talk
         if a.welcome==1:
-            d=hypot(a.x+5.15,a.y+72.75)
+            d=hypot(a.x-POLE[0],a.y-POLE[1])
             if d<2.6:return d,'Read the scratches',lambda:self.progress(2)
     def talk(self):
         a=self.a
@@ -150,7 +152,7 @@ class Welcome:
     def progress(self,i):
         a=self.a;a.welcome=i
         if i in (1,5):self.patrol.depart_home()
-        if i==2:a.notice('Three scratches point west. Something shines in that tree.')
+        if i==2:a.notice('Three scratches point west along Baker toward Kent.')
         if i==4:
             self.tag.hide()
             a.notice("Finch's tag! The ring is broken.")
@@ -169,9 +171,9 @@ class Welcome:
         if a.welcome:self.patrol.tick(dt)
         elif d<75:self.pose(dt,*BIN,1.)
         else:self.actor.body.hide();self.actor.shadow.hide()
-        if a.welcome in (1,2,3) and d<85:self.clue.show()
+        if a.welcome in (1,2,3) and hypot(a.x-POLE[0],a.y-POLE[1])<72:self.clue.show()
         else:self.clue.hide()
-        if a.welcome in (2,3) and hypot(a.x+50,a.y+69)<32:
+        if a.welcome in (2,3) and hypot(a.x-TREE[0],a.y-TREE[1])<32:
             self.tag.show();self.tag.setH(35*sin(2*self.time))
         else:self.tag.hide()
         if not a.welcome and d<3.7 and a.grounded and not (a.ride or a.cover or a.fly or a.catview) and a.alt<.4:
@@ -228,6 +230,11 @@ class Dialogue:
         who,text,clip=self.lines[self.index]
         self.name.setText(who);self.line.setText(text)
         self.line.setScale(min(.063,1.85*self.a.getAspectRatio()/self.line.textNode.getWidth()))
+        self.sound=self.a.voices.play(self,who,text)
+        self.duration=max(3.,1.25+len(text)*.055)
+        if self.sound:
+            self.duration=max(2.,self.sound.length()+.38)
+            return
         from random import choice
         pool=[k for actor,k in self.m.sounds if actor==who]
         recent=self.m.recent[who]
@@ -241,7 +248,7 @@ class Dialogue:
     def step(self,dt):
         self.t+=dt;self.age+=dt
         a=self.a
-        if self.age>max(3.,1.25+len(self.lines[self.index][1])*.055):
+        if self.age>self.duration:
             self.next_line()
             if self.index>=len(self.lines):return
         t=self.t
@@ -272,6 +279,7 @@ class Dialogue:
     def finish(self):
         a=self.a
         if self.sound:self.sound.stop()
+        a.voices.stop(self)
         self.root.removeNode()
         for n in self.hidden:n.show()
         a.yaw,a.pitch,a.facing,a.catview=self.view

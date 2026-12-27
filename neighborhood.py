@@ -1,6 +1,7 @@
 """Street life. World coordinates are metres east and south."""
 from math import atan2, degrees, hypot, sin, cos
 from random import Random
+from footpaths import Timetable, start, advance
 from direct.gui.OnscreenText import OnscreenText
 
 LINES={
@@ -27,83 +28,83 @@ class StreetLife:
         self.label=OnscreenText(parent=a.a2dBottomCenter,pos=(0,.35),scale=.046,
             fg=(1,.96,.8,1),bg=(.035,.045,.065,.94),mayChange=True)
         self.label.setBin('fixed',80)
-        self.people=[];self.reset()
+        self.people=[];self.table=Timetable();self.reset()
     def reset(self):
         self.anchor=None;self.pending=[];self.time=0
+        self.finished=set();self.return_after={};self.previous=None
+        self.a.traffic.pedestrians=[]
         for p in self.people:p.node.hide();p.route=None
         self.hide()
     def hide(self):
+        self.a.voices.stop(self)
         self.root.hide();self.label.hide();self.ttl=0
-    def say(self,name,line):
-        self.label.setText('  '+name+'   /   '+line+'  ')
+    def say(self,name,line,destination=''):
+        clip=self.a.voices.play(self,name,line)
+        label=name+('  >  '+destination if destination else '')
+        self.label.setText('  '+label+'   /   '+line+'  ')
         self.label.setScale(min(.047,1.86*self.a.getAspectRatio()/self.label.textNode.getWidth()))
-        self.label.show();self.ttl=4.5
+        self.label.show();self.ttl=max(4.5,clip.length()+.3 if clip else 0)
+        return clip
     def actions(self):
         a=self.a
         if self.root.isHidden() or a.ride or a.alt>.4 or not a.grounded:return
         for p in self.people:
-            if not p.route:continue
+            if not p.route or p.cross:continue
             d=hypot(p.x-a.x,p.y-a.y)
             if d<1.95:yield d,'Greet '+p.name,p.greet
-    def clear(self,x,y):
-        g=self.g
-        if g['blocked'](x,y,.32) or g['on_fence'](x,y):return False
-        for a,b,u,v,length,w in g['curbs'].get(g['prop_key'](x,y),()):
-            if -.45<(x-a)*u+(y-b)*v<length+.45 and abs((y-b)*u-(x-a)*v)<w+.55:return False
-        return True
-    def lane(self,s,side):
-        x,y,b,c,w,_=s
-        length=hypot(b-x,c-y)
-        u,v=(b-x)/length,(c-y)/length
-        x+=side*v*(w+2.9);y-=side*u*(w+2.9)
-        # Keep the stretch between the porch and the lookout clear for Whiskers.
-        if abs(x+7)<1.5 and abs(b+side*v*(w+2.9)+7)<1.5 and min(y,c)<-7 and max(y,c)>-55:return
-        best=start=0;offset=0
-        for i in range(1,int(length*2)):
-            if not self.clear(x+i*.5*u,y+i*.5*v):start=i+1
-            elif i-start>best:best=i-start;offset=start
-        if best<20:return
-        return x+u*offset*.5,y+v*offset*.5,u,v,best*.5
     def update(self,dt):
-        a=self.a;g=self.g
-        if a.interiors.active or a.crossing or a.fly or a.gameover:self.hide();return
-        if a.directory or a.atlas is not None:self.label.hide();return
+        a=self.a
+        if a.interiors.active or a.crossing or a.fly or a.gameover:
+            self.hide();a.traffic.pedestrians=[];return
+        if a.directory or a.atlas is not None:self.a.voices.stop(self);self.label.hide();self.ttl=0;return
+        if self.previous is not None and (a.minutes<self.previous or a.minutes-self.previous>5):
+            self.reset()
+        self.previous=a.minutes
         self.root.show();self.ttl-=dt
         if self.ttl<=0:self.label.hide()
-        if not self.anchor or hypot(a.x-self.anchor[0],a.y-self.anchor[1])>30:
-            self.anchor=a.x,a.y
-            roads=[s for s in g['nearby'][g['cell'](a.x,a.y)] if s[4] in (4.1,g['LINCOLN_W'])
-                   and g['dist'](a.x,a.y,s)<90 and hypot(s[2]-s[0],s[3]-s[1])>12]
-            self.pending=[(s,k) for s in roads for k in (-1,1)]
-            self.pending.sort(key=lambda item:g['dist'](a.x,a.y,item[0])+self.rng.random()*22,reverse=True)
         for p in self.people:
             if p.route:p.tick(dt)
-        cap=10 if 360<=a.minutes<1260 else 3
-        if cap==3:
-            for p in self.people[3:]:
-                if p.route and hypot(p.x-a.x,p.y-a.y)>44:
-                    p.route=None;p.node.hide()
+        a.traffic.pedestrians=[(p.x,p.y) for p in self.people if p.route and p.cross]
         self.time-=dt
-        if self.time>0 or not self.pending:return
-        self.time=.11
+        if self.time>0:return
+        self.time=.45
+        if not self.anchor or hypot(a.x-self.anchor[0],a.y-self.anchor[1])>36:
+            self.anchor=a.x,a.y
+            self.pending=self.table.candidates(a.x,a.y)
         live=[p for p in self.people if p.route]
+        cap=10 if 360<=a.minutes<1320 else 3
         if len(live)>=cap:return
-        route=self.pending.pop()
-        if any(p.route==route for p in live):return
-        lane=self.lane(*route)
-        if not lane:return
-        x,y,u,v,length=lane
-        pos=self.rng.uniform(.12,.88)*length
-        d=hypot(x+u*pos-a.x,y+v*pos-a.y)
-        if d<5 or d>102:return
-        p=next((p for p in self.people if not p.route),None)
-        if p is None:
-            p=Walker(self,len(self.people));self.people.append(p)
-        p.route=route;p.lane=lane;p.pos=pos;p.pause=0;p.attention=0;p.sign=self.rng.choice((-1,1))
-        p.tick(0)
+        reserved={j%10 for j,at in self.return_after.items() if (j,-1) not in self.finished and a.minutes<=at+5}
+        if 465<=a.minutes<=500 and hypot(a.x,a.y)<140:reserved.add(3)
+        choices=[]
+        for i in self.pending:
+            if i%10 in reserved and i!=6513 and i not in self.return_after:continue
+            if any(p.route==i+1 for p in live):continue
+            now=a.minutes
+            if i in self.return_after:
+                if now<self.return_after[i]:continue
+                now=self.table.plan(i)[2]+now-self.return_after[i]
+            loc=self.table.locate(i,now)
+            if not loc or (i,loc[3]) in self.finished:continue
+            x,y,index,sign=loc
+            if any(abs(self.table.point(i,k)[0]+9.27)<.1 and abs(self.table.point(i,k)[1]+15.58)<.1
+                   for k in (0,self.table.trips[i][2]-1)):continue
+            distance=hypot(x-a.x,y-a.y)
+            if distance>104:continue
+            if distance<6 and index not in (0,self.table.trips[i][2]-1):continue
+            choices.append((distance-(200 if i in self.return_after or i==6513 else 0),i,loc))
+        for distance,i,loc in sorted(choices):
+            if any(hypot(p.x-loc[0],p.y-loc[1])<2.2 for p in live):continue
+            p=next((p for p in self.people if not p.route and p.style==i%10),None)
+            if p is None:
+                if any(p.style==i%10 for p in live):continue
+                p=Walker(self,i%10);self.people.append(p)
+            start(p,i,loc)
+            break
+
 class Walker:
     def __init__(self,life,i):
-        self.life=life;self.route=None
+        self.life=life;self.route=None;self.style=i;self.ux=0.;self.uy=0.;self.side=0.
         self.name=('Jo','Wes','Nell','Cal','June','Ray','Bea','Eli','Max','Lou')[i]
         self.speed=life.rng.uniform(1.05,1.55);self.phase=i;self.last=''
         g=life.g
@@ -145,33 +146,30 @@ class Walker:
         finally:g['mesh']=old
     def greet(self):
         self.attention=4
-        lines=("Hey, sunshine! Who let you out?", "Well, hello there, little one.",
-               "Careful crossing Roche, kitty." if hypot(self.x,self.y)<90 else "Watch those cars, okay?",
-               "You look like you know where you're going.")
-        if self.life.a.story and self.life.a.welcome==5:
-            lines+=("That white van was here before breakfast again.",)
-        self.last=self.life.rng.choice([line for line in lines if line!=self.last])
-        self.life.say(self.name,self.last)
+        destination=self.life.table.trips[self.route-1][0]
+        if self.last and self.last.startswith(("I'm","Heading")):
+            lines=["You again! How far are you following me?", "Watch those paws near the curb."]
+            if self.life.a.story and self.life.a.welcome==5:
+                lines.append("I saw that white van before breakfast again.")
+            self.last=self.life.rng.choice(lines)
+        elif self.sign<0:
+            self.last="Heading home. Walk with me a while?"
+        elif destination:
+            self.last="I'm running an errand. Coming along?"
+        else:
+            self.last="I'm visiting a friend. They have a cat, too."
+        self.life.say(self.name,self.last,destination if self.last.startswith("I'm running") else '')
     def tick(self,dt):
         a=self.life.a
-        x,y,u,v,length=self.lane
-        self.x=x+u*self.pos;self.y=y+v*self.pos
-        d=hypot(self.x-a.x,self.y-a.y)
-        if d>115:self.node.hide();self.route=None;return
-        if a.call_time>.55 and d<5 and a.alt<2:self.attention=max(self.attention,1.6)
-        self.attention=max(0,self.attention-dt)
-        self.pause=max(0,self.pause-dt)
-        moving=not self.attention and not self.pause and d>.95
-        if moving:
-            self.pos+=self.sign*dt*self.speed
-            if self.pos<=0 or self.pos>=length:
-                self.pos=max(0,min(length,self.pos));self.sign*=-1;self.pause=self.life.rng.uniform(.7,3)
-            self.phase+=self.speed*dt*4.7
-        self.x=x+u*self.pos;self.y=y+v*self.pos
-        angle=atan2(a.x-self.x,self.y-a.y) if self.attention or d<=.95 else atan2(u*self.sign,-v*self.sign)
+        step=advance(self,dt)
+        if step is None:return
+        u,v,moving,d=step
+        angle=atan2(a.x-self.x,self.y-a.y) if self.attention or d<=.95 and not self.cross else atan2(u,-v)
         self.node.setH(-degrees(angle))
         z=self.life.g['land'](self.x,self.y)+.078
-        self.node.setPos(self.x,-self.y,z);self.node.show()
+        z=max(z,self.life.g['floor_height'](self.x,self.y)+.01,self.life.g['asphalt'](self.x,self.y)+.015)
+        self.side+=min(1,dt*8)*(self.pass_side-self.side)
+        self.node.setPos(self.x-self.uy*self.side,-self.y-self.ux*self.side,z);self.node.show()
         swing=sin(self.phase) if moving else 0
         self.core.setZ(-.023*swing*swing)
         for side,leg,arm in self.limbs:
@@ -197,7 +195,7 @@ class Patrol:
             bag.extend(LINES[phase]);self.rng.shuffle(bag)
             if bag[-1]==self.last:bag.reverse()
         self.last=bag.pop();self.chat=4.6
-        a.street_life.say('BIG WHISKERS',self.last)
+        if a.street_life.say('BIG WHISKERS',self.last):return
         sounds=[sound for (actor,clip),sound in self.m.sounds.items() if actor=='BIG WHISKERS' and clip.startswith('corner_')]
         if sounds:self.rng.choice(sounds).play()
     def tick(self,dt):

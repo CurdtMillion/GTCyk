@@ -4,6 +4,21 @@ from math import hypot, sin, cos, atan2, degrees, radians
 
 
 @dataclass(frozen=True)
+class Passage:
+    """Exterior offsets from entrance, absolute indoor points, heights in metres."""
+    outside: tuple
+    sill: tuple
+    inside: tuple
+    landing: tuple
+    heights: tuple = (1.16,1.05)
+    via: tuple = ()
+
+    def outdoor(self,entrance):
+        x,y=entrance
+        return tuple((x+u,y+v) for u,v in (*self.via,self.outside,self.sill))
+
+
+@dataclass(frozen=True)
 class Interior:
     name: str
     entrance: tuple
@@ -14,6 +29,7 @@ class Interior:
     fixtures: tuple = ()
     home: bool = False
     exit_label: str = "Exit building"
+    passage: Passage | None = None
 
 
 class InteriorManager:
@@ -36,14 +52,27 @@ class InteriorManager:
             if self.opening:return
             distance = hypot(self.x-self.active.exit[0], self.y-self.active.exit[1])
             if distance < 1.4 and a.grounded:
-                yield distance, self.active.exit_label, getattr(a,"exit_window",self.leave) if self.active.home else self.leave
+                yield distance, self.active.exit_label, self.request_exit
             return
         if not a.grounded or a.alt > .1 or a.ride or a.cover:
             return
         for definition in self.registry.values():
             distance = hypot(a.x-definition.entrance[0], a.y-definition.entrance[1])
             if distance < 2 and a.allowed(*definition.entrance):
-                yield distance, 'Enter '+definition.name, lambda d=definition: self.enter(d)
+                yield distance, 'Enter '+definition.name, lambda d=definition: self.request_entry(d)
+
+    def request_entry(self,definition):
+        if definition.passage and hasattr(self.app,'travel_passage'):
+            self.app.travel_passage(definition,True)
+        else:self.enter(definition)
+
+    def request_exit(self):
+        d=self.active
+        if d.home and self.app.story and not self.app.seen_outside:
+            self.app.exit_window()
+        elif d.passage and hasattr(self.app,'travel_passage'):
+            self.app.travel_passage(d,False)
+        else:self.leave()
 
     def enter(self, definition, opening=False):
         a = self.app
@@ -182,7 +211,9 @@ class InteriorManager:
             self.cards.update(dt)
         telling=self.cards is not None and self.cards.index is not None
         if self.opening:hint='Space  /  A    Skip camera'
-        elif choice or telling or getattr(a,'resume_time',0):hint=''
+        elif telling:hint='Backspace  /  B    Dismiss story'
+        elif choice or getattr(a,'resume_time',0):hint=''
+        elif not self.active.home:hint='Return to the entrance to leave.'
         elif by_window:hint='Land beside the open window.'
         elif x>2:hint='Go through the kitchen doorway into the living room.'
         else:hint='Living room   /   Face the teal front door. Look left for the orange curtains.'
@@ -226,6 +257,7 @@ class StoryCards:
     def stop(self):
         self.index=None
         self.root.hide()
+        self.app.voices.stop(self)
         if self.ding:self.ding.stop()
 
     def show(self,index):
@@ -238,11 +270,13 @@ class StoryCards:
         self.root.setAlphaScale(0)
         self.root.show()
         if self.ding:self.ding.play()
+        clip=self.app.voices.play(self,'NARRATOR',text)
+        self.duration=max(OPENING_CARDS[index][2],clip.length()+.38 if clip else 0)
 
     def update(self,dt):
         if self.index is None:return
         self.age+=dt
-        duration=OPENING_CARDS[self.index][2]
+        duration=self.duration
         if self.age>=duration:
             if self.index+1==len(OPENING_CARDS):self.stop()
             else:self.show(self.index+1)

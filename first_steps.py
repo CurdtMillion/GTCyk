@@ -12,6 +12,8 @@ class Crossing:
     def __init__(self,a,world):
         self.a=a
         self.g=world
+        self.spoken=None
+        a.voices.stop()
         self.first=a.story and not a.seen_outside
         self.t=0.
         self.out=False
@@ -63,6 +65,9 @@ class Crossing:
         a.camLens.setFov(*self.view)
 
     def caption(self,title,line,alpha):
+        if alpha>.03 and self.spoken!=line:
+            self.spoken=line
+            self.a.voices.play(self,'NARRATOR',line)
         for item,text in ((self.title,title),(self.sub,line)):
             if item.getText()!=text:item.setText(text)
             item.setAlphaScale(alpha)
@@ -164,6 +169,7 @@ class Crossing:
         a.sky.setPos(cam.getPos())
 
     def finish(self):
+        self.a.voices.stop(self)
         self.outside()
         a=self.a
         x,y=self.porch
