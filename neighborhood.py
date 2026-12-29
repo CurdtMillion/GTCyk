@@ -161,6 +161,9 @@ class Walker:
         self.life.say(self.name,self.last,destination if self.last.startswith("I'm running") else '')
     def tick(self,dt):
         a=self.life.a
+        if getattr(self,'panic',0)>0:
+            self.panic-=dt;self.attention=0
+            dt*=1.85
         step=advance(self,dt)
         if step is None:return
         u,v,moving,d=step

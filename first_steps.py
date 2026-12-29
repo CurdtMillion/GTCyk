@@ -154,8 +154,11 @@ class Crossing:
             a.camLens.setNear(self.near)
             u=smooth((t-14.6)/5.4)
             angle=pi/2+pi*.5*u
-            a.facing=angle
-            a.kitty.body.setH(-angle*180/pi)
+            from welcome import BIN
+            target=atan2(BIN[0]-a.x,a.y-BIN[1])
+            delta=target-pi/2
+            a.facing=pi/2+atan2(sin(delta),cos(delta))*smooth((t-14.6)/1.2)
+            a.kitty.body.setH(-a.facing*180/pi)
             d=1.7+1.9*u
             cam.setPos(a.x-d*sin(angle),-a.y-d*cos(angle),z+1.04+.74*u)
             cam.lookAt(a.x,-a.y,z+.43+.34*u)

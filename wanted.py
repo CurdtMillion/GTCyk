@@ -7,7 +7,7 @@ from direct.gui.DirectFrame import DirectFrame
 from panda3d.core import Filename
 
 # number of humans, Fetch, seconds out of sight to shed one paw
-TIERS=((0,False,0),(0,False,8),(1,False,7),(1,True,8),(2,True,9),(3,True,10))
+TIERS=((0,False,0),(0,False,8),(1,False,7),(2,False,8),(2,True,9),(3,True,10))
 class Alert:
     def __init__(self):
         self.level=0;self.hidden=self.chase=self.grab=0.
@@ -44,6 +44,8 @@ def paw(mesh):
 
 class Unit:
     def __init__(self,game,dog,number):
+        from claws import Guard
+        self.guard=Guard(dog)
         self.game=game;self.dog=dog;self.number=number
         g=game.g;box=g['box']
         self.node=game.root.attachNewNode('Officer Fetch' if dog else 'Animal Control')
@@ -115,6 +117,8 @@ class Pursuit:
         self.bark=a.loader.loadSfx(Filename.fromOsSpecific(str(path.resolve()))) if path.exists() else None
         self.units=[];self.started=False;self.anchor=None;self.reset()
     def reset(self):
+        for u in self.units:u.node.removeNode()
+        self.units.clear();self.started=False;self.anchor=None
         self.panel.hide();self.alert=Alert()
         self.announced=set();self.was_seen=False
         self.approach=0.;self.search=0.;self.last=(0,0);self.assign()
@@ -237,7 +241,7 @@ class Pursuit:
         self.move(u,dt,False,u.goal)
     def assign(self):
         count,dog,_=TIERS[self.alert.level]
-        humans=[u for u in self.units if not u.dog]
+        humans=[u for u in self.units if not u.dog and (not hasattr(u,"guard") or u.guard.hp)]
         X,Y=self.last
         humans.sort(key=lambda u:(not u.sent,hypot(u.x-X,u.y-Y)))
         for u in self.units:
@@ -288,10 +292,12 @@ class Pursuit:
             self.boarded+=dt
             if self.boarded>=3:self.report('Car surfing',2,2)
         self.prepare()
+        a.combat.guards(self,dt)
         self.assign()
         dog=TIERS[alert.level][1]
         tracked=False;close=False
         for u in self.units:
+            if not u.guard.hp or u.guard.rest:continue
             if not u.sent:
                 self.patrol(u,dt);continue
             d=hypot(a.x-u.x,a.y-u.y)
@@ -312,20 +318,30 @@ class Pursuit:
             self.last=(a.x,a.y);self.approach=self.search=0.
         else:
             self.search+=dt
-            if alert.level>=2:self.witness()
+            if alert.level>=2 and alert.level<5:self.witness()
+            if alert.level==5 and not (a.tree or a.cover) and self.clock>=self.tip:
+                self.witness();self.broadcast('CALL');self.tip=self.clock+4
         for u in self.units:
-            if not u.sent:continue
+            if not u.sent or u.guard.rest or not u.guard.hp:continue
             X,Y=self.last
             if hypot(X-u.x,Y-u.y)<3:
                 self.approach=0.
                 if not tracked and self.search>1.5:
                     angle=u.slot*1.57+int(self.search/3)*2.4
                     X+=4*cos(angle);Y+=4*sin(angle)
-            self.move(u,dt,tracked,(X,Y))
+            if close and hypot(a.x-u.x,a.y-u.y)<1.3:
+                u.draw(a.x-u.x,a.y-u.y,0)
+                u.node.setP(-12*min(1,alert.grab*2))
+                for _,_,arm in u.legs:
+                    if arm:arm.setP(68)
+            else:self.move(u,dt,tracked,(X,Y))
+        if close:close=a.combat.grab(self,dt)
         if self.approach>0:
             self.approach=max(0,self.approach-dt)
             alert.hidden=0.
         if alert.step(dt,tracked,close):
+            if a.follow.active() and a.follow.c.phase in ('board','first','second','search','escape'):
+                a.follow.retry();self.grace=3.;a.save_slot();return
             a.reset();a.x,a.y=-7.065,-17.59;a.safe_pos=(a.x,a.y)
             a.immunity=5;self.grace=6
             a.street_life.say('CAUGHT','Back home. You still have all your lives.' if a.lives==9 else 'Back home. No lives lost.')
@@ -340,6 +356,7 @@ class Pursuit:
         elif self.clock<self.radio and alert.level>=2:msg=self.street
         elif alert.flash:msg=alert.reason.upper()
         elif self.approach:msg='DISPATCHED TO REPORT'
+        elif alert.level==5:msg='LOCKDOWN   /   ALL UNITS'
         elif tracked:msg='OFFICER FETCH' if dog else 'ANIMAL CONTROL'
         else:msg=('WARNING' if alert.level==1 else 'SEARCHING')+f'   {ceil(TIERS[alert.level][2]-alert.hidden)}s'
         self.label.setText(msg)

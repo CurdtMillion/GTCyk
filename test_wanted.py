@@ -36,7 +36,8 @@ class WantedTests(unittest.TestCase):
         self.assertEqual(a.level,2)
         a.step(1,True,False)
         self.assertEqual(a.level,3)
-        self.assertTrue(TIERS[a.level][1])
+        self.assertFalse(TIERS[a.level][1])
+        self.assertTrue(TIERS[4][1])
     def test_shed(self):
         a=Alert();a.report('Practice',10)
         for i in range(5,0,-1):
@@ -57,7 +58,9 @@ class WantedTests(unittest.TestCase):
         w.alert.level=2;w.assign()
         self.assertEqual([u.x for u in w.units if u.sent],[24])
         w.alert.level=3;w.assign()
-        self.assertEqual([u.x for u in w.units if u.sent],[24,12])
+        self.assertEqual([u.x for u in w.units if u.sent],[24,30])
+        w.alert.level=4;w.assign()
+        self.assertEqual([u.x for u in w.units if u.sent],[24,12,30])
         w.alert.level=0;w.assign()
         self.assertFalse(any(u.sent for u in w.units))
     def test_tip(self):

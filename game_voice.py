@@ -11,6 +11,12 @@ class Voices:
         self.owner=None
         try:self.lines=json.loads((ROOT/'lines.json').read_text(encoding='utf8'))
         except (OSError,ValueError):self.lines={}
+        try:
+            for name,rows in json.loads((ROOT/'van/lines.json').read_text(encoding='utf8')).items():
+                self.lines.setdefault(name,{}).update(rows)
+        except (OSError,ValueError):pass
+        from van_lines import YK,LESSON
+        self.lines.setdefault(YK,{}).update({line:f'claws/{i}.ogg' for i,line in enumerate(LESSON)})
     def stop(self,owner=None):
         if owner is not None and self.owner is not owner:return
         if self.current is not None:self.current.stop()
